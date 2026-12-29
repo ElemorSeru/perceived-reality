@@ -16,8 +16,11 @@ function _prRegionMeshClass() {
 
 function _prRegionSuppresses(region) {
   const behaviors = region?.behaviors ?? region?.document?.behaviors ?? [];
+  let view = null;
   for (const behavior of behaviors) {
-    if (!behavior.disabled && behavior.type === "suppressWeather") return true;
+    if (behavior.disabled || behavior.type !== "suppressWeather") continue;
+    const groups = prBehaviorGroups(behavior);
+    if (!groups.length || prPerceives(view ??= prPerceptionView(), groups)) return true;
   }
   return false;
 }
@@ -49,10 +52,12 @@ window.prShelterEpoch = function() {
 };
 
 window.prRoofsOverViewer = function() {
-  const token = prClientViewerToken()?.object;
-  const center = token?.center;
-  if (!center) return [];
-  const elevation = token.document.elevation ?? 0;
+  const doc = prClientViewerToken();
+  if (!doc?.object) return [];
+  // token animation lags behind the saved position
+  const { x, y } = doc._source;
+  const elevation = doc._source.elevation ?? 0;
+  const center = typeof doc.getCenterPoint === "function" ? doc.getCenterPoint({ x, y, elevation }) : doc.object.getCenterPoint({ x, y });
   return prWeatherRestrictingTiles().filter(tile =>
     (tile.document.elevation ?? 0) >= elevation && tile.mesh.containsCanvasPoint(center));
 };
@@ -181,6 +186,18 @@ for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegio
     if (behavior.type === "suppressWeather" && behavior.parent?.parent === canvas?.scene) _prShelterChanged();
   });
 }
+
+function _prViewShelterChanged() {
+  const grouped = (canvas?.scene?.regions ?? []).some(region =>
+    region.behaviors.some(b => b.type === "suppressWeather" && prBehaviorGroups(b).length > 0));
+  if (grouped) _prShelterChanged();
+}
+
+Hooks.on("prPerceptionViewChanged", _prViewShelterChanged);
+Hooks.on("controlToken", _prViewShelterChanged);
+Hooks.on("updateToken", function(_doc, change) {
+  if (change.detectionModes || change.flags?.[PR_MODULE_ID]) _prViewShelterChanged();
+});
 
 function _prViewerMoved(doc) {
   if (prClientViewerToken()?.id !== doc?.id) return;

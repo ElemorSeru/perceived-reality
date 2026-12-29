@@ -4,32 +4,42 @@ window.prDispositionLabel = function(key) {
   return game.i18n.localize(`TOKEN.DISPOSITION.${key}`);
 };
 
-window.prSearchActorSources = async function(query) {
-  const q = (query ?? "").trim().toLowerCase();
-  const limit = 25;
+const _PR_PICKER_PAGE = 10;
 
+window.prMatchWorldActors = function(query) {
+  const q = (query ?? "").trim().toLowerCase();
   const world = [];
   for (const actor of game.actors ?? []) {
     if (q && !actor.name.toLowerCase().includes(q)) continue;
     world.push({ img: actor.img, name: actor.name });
-    if (world.length >= limit) break;
+  }
+  return world;
+};
+
+window.prSearchActorSources = async function(query) {
+  const q = (query ?? "").trim().toLowerCase();
+  const world = prMatchWorldActors(q);
+
+  const actorPacks = (game.packs?.contents ?? Array.from(game.packs ?? [])).filter(pack => pack.documentName === "Actor");
+  const indexes = new Map();
+  for (let i = 0; i < actorPacks.length; i += 4) {
+    await Promise.all(actorPacks.slice(i, i + 4).map(async pack => {
+      try {
+        indexes.set(pack, await pack.getIndex());
+      } catch (err) {
+        console.error("[perceived-reality] compendium index failed:", pack.collection, err);
+      }
+    }));
   }
 
   const packs = [];
-  for (const pack of game.packs ?? []) {
-    if (pack.documentName !== "Actor") continue;
-    let index;
-    try {
-      index = await pack.getIndex();
-    } catch (err) {
-      console.error("[perceived-reality] compendium index failed:", pack.collection, err);
-      continue;
-    }
+  for (const pack of actorPacks) {
+    const index = indexes.get(pack);
+    if (!index) continue;
     const entries = [];
     for (const entry of index) {
       if (q && !entry.name?.toLowerCase().includes(q)) continue;
       entries.push({ img: entry.img, name: entry.name });
-      if (entries.length >= limit) break;
     }
     if (entries.length) packs.push({ label: pack.metadata.label, entries });
   }
@@ -100,41 +110,76 @@ window.prBuildActorPicker = function({ initialImg, initialName, onPick, onClear,
     head.className = "pr-actorpick-source";
     head.textContent = label;
     results.appendChild(head);
-    for (const entry of entries) {
-      const row = document.createElement("div");
-      row.className = "pr-actorpick-row";
-      const thumb = document.createElement("div");
-      thumb.className = "pr-actorpick-thumb";
-      if (entry.img) thumb.style.backgroundImage = `url("${entry.img}")`;
-      row.appendChild(thumb);
-      const name = document.createElement("span");
-      name.className = "pr-actorpick-row-name";
-      name.textContent = entry.name;
-      row.appendChild(name);
-      row.addEventListener("click", () => {
-        renderPreview(entry.img, entry.name);
-        results.innerHTML = "";
-        input.value = "";
-        onPick(entry);
-      });
-      results.appendChild(row);
-    }
+    const list = document.createElement("div");
+    results.appendChild(list);
+    const more = document.createElement("div");
+    more.className = "pr-actorpick-more";
+    results.appendChild(more);
+    let shown = 0;
+    const reveal = () => {
+      for (const entry of entries.slice(shown, shown + _PR_PICKER_PAGE)) list.appendChild(makeRow(entry));
+      shown = Math.min(entries.length, shown + _PR_PICKER_PAGE);
+      const left = entries.length - shown;
+      more.textContent = game.i18n.format("perceived-reality.Disguise.ShowMore", { count: left });
+      more.style.display = left > 0 ? "" : "none";
+    };
+    more.addEventListener("click", reveal);
+    reveal();
   }
 
+  function makeRow(entry) {
+    const row = document.createElement("div");
+    row.className = "pr-actorpick-row";
+    const thumb = document.createElement("div");
+    thumb.className = "pr-actorpick-thumb";
+    if (entry.img) thumb.style.backgroundImage = `url("${entry.img}")`;
+    row.appendChild(thumb);
+    const name = document.createElement("span");
+    name.className = "pr-actorpick-row-name";
+    name.textContent = entry.name;
+    row.appendChild(name);
+    row.addEventListener("click", () => {
+      generation++;
+      renderPreview(entry.img, entry.name);
+      results.innerHTML = "";
+      input.value = "";
+      onPick(entry);
+    });
+    return row;
+  }
+
+  let generation = 0;
   async function runSearch() {
+    const mine = ++generation;
     const q = input.value.trim();
-    if (q.length < 2) { results.innerHTML = ""; return; }
+    if (q.length < 2 || !wrap.isConnected) { results.innerHTML = ""; return; }
+    const worldLabel = game.i18n.localize("perceived-reality.Disguise.WorldActors");
+    const quick = prMatchWorldActors(q);
+    results.innerHTML = "";
+    if (quick.length) addGroup(worldLabel, quick);
+    const searching = document.createElement("div");
+    searching.className = "pr-actorpick-empty";
+    searching.textContent = game.i18n.localize("perceived-reality.Disguise.Searching");
+    results.appendChild(searching);
     const { world, packs } = await prSearchActorSources(q);
+    if (mine !== generation || !wrap.isConnected) return;
     if (!world.length && !packs.length) { renderEmpty("NoResults"); return; }
     results.innerHTML = "";
-    if (world.length) addGroup(game.i18n.localize("perceived-reality.Disguise.WorldActors"), world);
+    if (world.length) addGroup(worldLabel, world);
     for (const pack of packs) addGroup(pack.label, pack.entries);
   }
 
   let debounceId = null;
   input.addEventListener("input", () => {
+    generation++;
     if (debounceId) clearTimeout(debounceId);
     debounceId = setTimeout(runSearch, 220);
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (debounceId) clearTimeout(debounceId);
+    runSearch();
   });
 
   return wrap;

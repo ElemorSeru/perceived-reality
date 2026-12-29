@@ -1,0 +1,316 @@
+
+.application.pr-perception-window,
+.application.pr-moment-builder,
+.application.pr-moment-catalog,
+.application.pr-mb-dialog,
+.application.pr-perception-window :is(button, a.button, input, select, textarea),
+.application.pr-moment-builder :is(button, a.button, input, select, textarea),
+.application.pr-moment-catalog :is(button, a.button, input, select, textarea),
+.application.pr-mb-dialog :is(button, a.button, input, select, textarea) {
+  --button-focus-outline-color: transparent;
+  --input-focus-outline-color: var(--pr-cx-gold-hi);
+  --button-hover-background-color: rgba(159, 146, 117, 0.22);
+  --button-hover-text-color: var(--pr-cx-strong);
+  --button-hover-border-color: var(--pr-cx-gold);
+  --color-shadow-primary: var(--pr-cx-gold);
+  --color-scrollbar: var(--pr-cx-gold);
+  --input-box-shadow: none;
+}
+
+.application.pr-perception-window :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible,
+.application.pr-moment-builder :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible,
+.application.pr-moment-catalog :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible,
+.application.pr-mb-dialog :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible {
+  outline: 2px solid var(--pr-cx-gold-hi);
+  outline-offset: 1px;
+}
+
+.application.pr-perception-window :is(button, input, select, textarea):disabled,
+.application.pr-moment-builder :is(button, input, select, textarea):disabled,
+.application.pr-moment-catalog :is(button, input, select, textarea):disabled,
+.application.pr-mb-dialog :is(button, input, select, textarea):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.application.pr-perception-window .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus,
+.application.pr-moment-builder .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus,
+.application.pr-moment-catalog .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus,
+.application.pr-mb-dialog .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--pr-cx-gold-hi);
+  box-shadow: 0 0 6px var(--pr-cx-gold);
+}
+
+.application.pr-perception-window .window-content textarea,
+.application.pr-moment-builder .window-content textarea,
+.application.pr-moment-catalog .window-content textarea,
+.application.pr-mb-dialog .window-content textarea {
+  font-family: inherit;
+}
+
+.application.pr-perception-window a:hover,
+.application.pr-moment-builder a:hover,
+.application.pr-moment-catalog a:hover,
+.application.pr-mb-dialog a:hover {
+  text-shadow: 0 0 8px var(--pr-cx-gold);
+}
+
+.application.pr-perception-window input[type="checkbox"],
+.application.pr-moment-builder input[type="checkbox"],
+.application.pr-moment-catalog input[type="checkbox"],
+.application.pr-mb-dialog input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--pr-cx-gold);
+  border-radius: 3px;
+  background: var(--pr-cx-input);
+  cursor: pointer;
+}
+
+.application.pr-perception-window input[type="checkbox"]::before,
+.application.pr-moment-builder input[type="checkbox"]::before,
+.application.pr-moment-catalog input[type="checkbox"]::before,
+.application.pr-mb-dialog input[type="checkbox"]::before,
+.application.pr-perception-window input[type="checkbox"]:checked::before,
+.application.pr-moment-builder input[type="checkbox"]:checked::before,
+.application.pr-moment-catalog input[type="checkbox"]:checked::before,
+.application.pr-mb-dialog input[type="checkbox"]:checked::before {
+  content: none;
+}
+
+.application.pr-perception-window input[type="checkbox"]:checked,
+.application.pr-moment-builder input[type="checkbox"]:checked,
+.application.pr-moment-catalog input[type="checkbox"]:checked,
+.application.pr-mb-dialog input[type="checkbox"]:checked {
+  border-color: var(--pr-cx-gold-hi);
+  background: var(--pr-cx-gold-fill);
+}
+
+.application.pr-perception-window input[type="checkbox"]:checked::after,
+.application.pr-moment-builder input[type="checkbox"]:checked::after,
+.application.pr-moment-catalog input[type="checkbox"]:checked::after,
+.application.pr-mb-dialog input[type="checkbox"]:checked::after {
+  content: "\f00c";
+  width: auto;
+  height: auto;
+  font-family: var(--font-awesome, "Font Awesome 6 Pro");
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--pr-cx-ink);
+}
+
+.application.pr-perception-window input[type="checkbox"]:focus-visible,
+.application.pr-moment-builder input[type="checkbox"]:focus-visible,
+.application.pr-moment-catalog input[type="checkbox"]:focus-visible,
+.application.pr-mb-dialog input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--pr-cx-gold-hi);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.application.pr-perception-window input[type="checkbox"]:disabled,
+.application.pr-moment-builder input[type="checkbox"]:disabled,
+.application.pr-moment-catalog input[type="checkbox"]:disabled,
+.application.pr-mb-dialog input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+body.pr-legacy-theme.theme-light .application.pr-perception-window,
+body.pr-legacy-theme.theme-light .application.pr-moment-builder,
+body.pr-legacy-theme.theme-light .application.pr-moment-catalog,
+body.pr-legacy-theme.theme-light .application.pr-mb-dialog {
+  --background: var(--color-cool-5-90);
+  --color-text-primary: var(--color-light-2);
+  --color-header-background: rgba(0, 0, 0, 0.5);
+  --color-fieldset-border: var(--color-light-6);
+  --color-form-hint: var(--color-light-5);
+  --color-form-hint-hover: var(--color-light-4);
+  --color-form-label: var(--color-light-4);
+  --color-form-label-hover: var(--color-light-2);
+  --color-select-option-bg: transparent;
+}
+
+body.pr-legacy-theme.theme-light .application.pr-perception-window :is(input, select),
+body.pr-legacy-theme.theme-light .application.pr-moment-builder :is(input, select),
+body.pr-legacy-theme.theme-light .application.pr-moment-catalog :is(input, select),
+body.pr-legacy-theme.theme-light .application.pr-mb-dialog :is(input, select) {
+  --input-background-color: var(--color-cool-4);
+  --input-border-color: transparent;
+  --input-text-color: var(--color-light-3);
+  --input-placeholder-color: var(--color-light-4);
+}
+
+body.pr-legacy-theme.theme-light .application.pr-perception-window .window-content :is(a.button, button),
+body.pr-legacy-theme.theme-light .application.pr-moment-builder .window-content :is(a.button, button),
+body.pr-legacy-theme.theme-light .application.pr-moment-catalog .window-content :is(a.button, button),
+body.pr-legacy-theme.theme-light .application.pr-mb-dialog .window-content :is(a.button, button) {
+  --button-background-color: var(--color-cool-5-50);
+  --button-border-color: var(--color-light-5);
+  --button-text-color: var(--color-light-3);
+}
+
+body.pr-legacy-theme.theme-light .application.pr-perception-window .window-content :is(a.button, button):disabled,
+body.pr-legacy-theme.theme-light .application.pr-moment-builder .window-content :is(a.button, button):disabled,
+body.pr-legacy-theme.theme-light .application.pr-moment-catalog .window-content :is(a.button, button):disabled,
+body.pr-legacy-theme.theme-light .application.pr-mb-dialog .window-content :is(a.button, button):disabled {
+  --button-background-color: var(--color-cool-5);
+  --button-border-color: transparent;
+  --button-text-color: var(--color-light-5);
+}
+
+body.pr-legacy-theme.theme-light .application.pr-perception-window .window-resize-handle,
+body.pr-legacy-theme.theme-light .application.pr-moment-builder .window-resize-handle,
+body.pr-legacy-theme.theme-light .application.pr-moment-catalog .window-resize-handle,
+body.pr-legacy-theme.theme-light .application.pr-mb-dialog .window-resize-handle {
+  filter: invert(1);
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) {
+  line-height: 1.25;
+}
+
+body.pr-legacy-theme .application.pr-perception-window,
+body.pr-legacy-theme .application.pr-moment-builder,
+body.pr-legacy-theme .application.pr-moment-catalog,
+body.pr-legacy-theme .application.pr-mb-dialog,
+body.pr-legacy-theme .application.pr-perception-window :is(button, a.button, input, select, textarea),
+body.pr-legacy-theme .application.pr-moment-builder :is(button, a.button, input, select, textarea),
+body.pr-legacy-theme .application.pr-moment-catalog :is(button, a.button, input, select, textarea),
+body.pr-legacy-theme .application.pr-mb-dialog :is(button, a.button, input, select, textarea) {
+  --color-shadow-primary: transparent;
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) button {
+  width: auto;
+  height: var(--button-size, 2em);
+  min-height: var(--button-size, 2em);
+  margin: 0;
+  gap: 0.25rem;
+  font-weight: inherit;
+  line-height: normal;
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window .standard-form, body.pr-legacy-theme .application.pr-moment-builder .standard-form, body.pr-legacy-theme .application.pr-moment-catalog .standard-form, body.pr-legacy-theme .application.pr-mb-dialog .standard-form) button {
+  --button-size: var(--input-height);
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window .standard-form .form-footer, body.pr-legacy-theme .application.pr-moment-builder .standard-form .form-footer, body.pr-legacy-theme .application.pr-moment-catalog .standard-form .form-footer, body.pr-legacy-theme .application.pr-mb-dialog .standard-form .form-footer) > button {
+  --button-size: calc(1.25 * var(--input-height));
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) .standard-form .form-footer > button {
+  min-width: auto;
+}
+
+body.pr-legacy-theme .application.pr-perception-window,
+body.pr-legacy-theme .application.pr-moment-builder,
+body.pr-legacy-theme .application.pr-moment-catalog,
+body.pr-legacy-theme .application.pr-mb-dialog {
+  color-scheme: dark;
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) input[type="file"] {
+  font: inherit;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) textarea,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) textarea,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) textarea,
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) textarea {
+  min-height: 60px;
+  line-height: inherit;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) input[type="range"],
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) input[type="range"],
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) input[type="range"],
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) input[type="range"] {
+  --range-track-border-color: var(--input-border-color);
+  height: var(--input-height);
+  border-radius: 4px;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) input[type="range"]::-webkit-slider-runnable-track,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) input[type="range"]::-webkit-slider-runnable-track,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) input[type="range"]::-webkit-slider-runnable-track,
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) input[type="range"]::-moz-range-track,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) input[type="range"]::-moz-range-track,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) input[type="range"]::-moz-range-track,
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) input[type="range"]::-webkit-slider-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) input[type="range"]::-webkit-slider-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) input[type="range"]::-webkit-slider-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) input[type="range"]::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+:where(body.pr-legacy-theme) .application:where(.pr-perception-window) input[type="range"]::-moz-range-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-builder) input[type="range"]::-moz-range-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-moment-catalog) input[type="range"]::-moz-range-thumb,
+:where(body.pr-legacy-theme) .application:where(.pr-mb-dialog) input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+body.pr-legacy-theme .application.pr-perception-window input[type="range"]:disabled,
+body.pr-legacy-theme .application.pr-moment-builder input[type="range"]:disabled,
+body.pr-legacy-theme .application.pr-moment-catalog input[type="range"]:disabled,
+body.pr-legacy-theme .application.pr-mb-dialog input[type="range"]:disabled {
+  filter: grayscale(1);
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) img:where(:not(figure img)) {
+  border: none;
+  border-radius: 0;
+}
+
+:where(body.pr-legacy-theme .application.pr-perception-window, body.pr-legacy-theme .application.pr-moment-builder, body.pr-legacy-theme .application.pr-moment-catalog, body.pr-legacy-theme .application.pr-mb-dialog) select {
+  cursor: pointer;
+}
+
+:where(body.pr-legacy-theme .application).pr-perception-window button > i,
+:where(body.pr-legacy-theme .application).pr-moment-builder button > i,
+:where(body.pr-legacy-theme .application).pr-moment-catalog button > i,
+:where(body.pr-legacy-theme .application).pr-mb-dialog button > i {
+  margin-right: 0;
+}
+
+body.pr-legacy-theme .application.pr-perception-window .window-header button.header-control:hover,
+body.pr-legacy-theme .application.pr-moment-builder .window-header button.header-control:hover,
+body.pr-legacy-theme .application.pr-moment-catalog .window-header button.header-control:hover,
+body.pr-legacy-theme .application.pr-mb-dialog .window-header button.header-control:hover {
+  background: var(--button-hover-background-color);
+}

@@ -10,6 +10,7 @@ const _prGroundParts = new Map();
 const _prGroundSigs = new Map();
 let _prGroundTick = null;
 let _prGroundStride = 1;
+let _prGroundHidden = false;
 const _prGroundTextures = new Map();
 
 function _prGroundHsl(hue, sat, light, alpha) {
@@ -449,7 +450,7 @@ function _prGroundSurge(layer, fx, rect, parts) {
     const g = { age: 0, life: b.life, reach, ring: null, core: null, pool: null, drops: [] };
 
     g.ring = _prGroundSprite(layer, ringTex, { x, y, w: reach * 2, alpha: 0 });
-    g.core = _prGroundSprite(layer, coreTex, { x, y, w: reach * 1.1, alpha: 0 });
+    if (!fx.calm) g.core = _prGroundSprite(layer, coreTex, { x, y, w: reach * 1.1, alpha: 0 });
     g.pool = _prGroundSprite(layer, poolTex, { x, y, w: reach * 2.4, alpha: 0, wash: true });
     for (const drop of b.drops) {
       g.drops.push({
@@ -473,7 +474,7 @@ function _prGroundSurge(layer, fx, rect, parts) {
       const f = g.age / g.life;
       if (f >= 1) {
         g.ring.destroy();
-        g.core.destroy();
+        g.core?.destroy();
         g.pool.destroy();
         for (const d of g.drops) d.sp.destroy();
         live.splice(i, 1);
@@ -482,10 +483,12 @@ function _prGroundSurge(layer, fx, rect, parts) {
       const eased = 1 - Math.pow(1 - f, 3);
       g.ring.scale.set(eased);
       g.ring.alpha = f < 0.1 ? f / 0.1 : f < 0.5 ? 1 : (1 - f) / 0.5;
-      const flash = f < 0.08 ? f / 0.08 : Math.max(0, 1 - (f - 0.08) / 0.34);
-      g.core.width = g.reach * 1.1 * (0.3 + eased * 1.2);
-      g.core.height = g.core.width;
-      g.core.alpha = flash;
+      if (g.core) {
+        const flash = f < 0.08 ? f / 0.08 : Math.max(0, 1 - (f - 0.08) / 0.34);
+        g.core.width = g.reach * 1.1 * (0.3 + eased * 1.2);
+        g.core.height = g.core.width;
+        g.core.alpha = flash;
+      }
       g.pool.scale.set(0.2 + eased * 1.15);
       g.pool.alpha = f < 0.2 ? f / 0.2 : f < 0.55 ? 0.9 : (1 - f) / 0.45 * 0.9;
       for (const d of g.drops) {
@@ -560,7 +563,7 @@ function _prGroundAurora(layer, fx, rect, parts) {
       const pulse = (1 - Math.cos(6.283 * (t + ray.flickerPhase) / ray.flickerSeconds)) / 2;
       sp.x = x;
       sp.y = y;
-      sp.alpha = ray.peak * (1 - ray.flicker * pulse);
+      sp.alpha = ray.peak * (1 - ray.flicker * (fx.calm ? 0.5 : pulse));
     }
   });
 }
@@ -674,7 +677,7 @@ function _prGroundClear(slot) {
 window.prGroundApply = function(fx, slot) {
   slot = slot || "main";
   const wanted = (fx && (fx.sits === "ground" || fx.sits === "over") && fx.style !== "none" && fx.opacity > 0)
-    ? [fx.sits, fx.glow, fx.style, fx.color, fx.opacity, fx.density, fx.speed, fx.size, fx.angle, fx.eye, fx.spin, fx.spread, fx.bands, prShelterEpoch(), prEffort().density].join("|")
+    ? [fx.sits, fx.glow, fx.style, fx.color, fx.opacity, fx.density, fx.speed, fx.size, fx.angle, fx.eye, fx.spin, fx.spread, fx.bands, prShelterEpoch(), prEffort().density, prCalm()].join("|")
     : "";
   if (wanted && wanted === _prGroundSigs.get(slot) && _prGroundLayers.has(slot)) {
     if (fx.sits === "over") prShelterCutRoofs(_prGroundLayers.get(slot));
@@ -694,7 +697,9 @@ window.prGroundApply = function(fx, slot) {
   layer.sort = Math.max(0, PR_ATMO_SECTIONS.indexOf(slot));
   layer.alpha = fx.opacity;
   layer.eventMode = "none";
+  layer.visible = !_prGroundHidden;
 
+  if (prCalm()) fx = { ...fx, speed: Math.min(fx.speed, 1), density: Math.min(fx.density, 1), calm: true };
   fx = { ...fx, density: fx.density * prEffort().density };
 
   const parts = [];
@@ -737,6 +742,15 @@ window.prGroundApply = function(fx, slot) {
     };
     PIXI.Ticker.shared.add(_prGroundTick);
   }
+};
+
+window.prHideCanvasEffects = function() {
+  _prGroundHidden = true;
+  for (const layer of _prGroundLayers.values()) layer.visible = false;
+  return () => {
+    _prGroundHidden = false;
+    for (const layer of _prGroundLayers.values()) layer.visible = true;
+  };
 };
 
 Hooks.on("canvasTearDown", function() {

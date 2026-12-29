@@ -39,6 +39,57 @@ Hooks.once("setup", () => {
   }
 
   if (game.system.id === "pf2e") _prBridgePf2eStatuses();
+  _prRestoreHudStatuses();
+});
+
+// v13 TokenHUD mergeObject expands dotted status ids
+function _prRestoreHudStatuses() {
+  const HUD = foundry.applications?.hud?.TokenHUD;
+  const original = HUD?.prototype?._prepareContext;
+  if (typeof original !== "function") return;
+  HUD.prototype._prepareContext = async function(options) {
+    const context = await original.call(this, options);
+    const choices = context?.statusEffects;
+    if (!choices?.[PR_MODULE_ID] || choices[PR_MODULE_ID].id) return context;
+    delete choices[PR_MODULE_ID];
+    for (const [id, choice] of Object.entries(this._getStatusEffectChoices())) {
+      if (id.startsWith(`${PR_MODULE_ID}.`)) choices[id] = choice;
+    }
+    return context;
+  };
+}
+
+// pf2e's rules based vision rebuilds senses without the group modes
+function _prKeepPf2eGroupModes() {
+  const proto = CONFIG.Token?.documentClass?.prototype;
+  const original = proto?._prepareDetectionModes;
+  if (typeof original !== "function") return;
+  proto._prepareDetectionModes = function() {
+    original.call(this);
+    const stored = this._source?.detectionModes;
+    const live = this.detectionModes;
+    if (!stored || !live) return;
+    const list = Array.isArray(live);
+    const kept = [];
+    for (const group of PR_PERCEPTION_GROUPS) {
+      const id = prDetectionModeIdForGroup(group.id);
+      const saved = list ? (Array.isArray(stored) ? stored.find(m => m?.id === id) : null) : stored[id];
+      const listed = list ? live.some(m => m?.id === id) : id in live;
+      if (saved && !listed) kept.push([id, { ...saved }]);
+    }
+    if (!kept.length) return;
+    // core shows a token by the first sense that detects it
+    if (list) live.unshift(...kept.map(([, mode]) => mode));
+    else {
+      const rest = { ...live };
+      for (const id of Object.keys(live)) delete live[id];
+      Object.assign(live, Object.fromEntries(kept), rest);
+    }
+  };
+}
+
+Hooks.once("init", () => {
+  if (game.system.id === "pf2e") _prKeepPf2eGroupModes();
 });
 
 // pf2e won't take custom ActiveEffects so make an item instead
@@ -81,6 +132,11 @@ window.prEffectGroupsForActor = function(actor) {
     const flagGroups = effect.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
     if (Array.isArray(flagGroups)) {
       for (const g of flagGroups) groups.add(g);
+    }
+    // the effect sheet's Statuses field sets no flag
+    for (const statusId of effect.statuses ?? []) {
+      const match = PR_PERCEPTION_GROUPS.find(g => prStatusIdForGroup(g.id) === statusId);
+      if (match) groups.add(match.id);
     }
   }
   // pf2e grants through RollOption rules

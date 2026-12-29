@@ -1,4 +1,3 @@
-// Track the currently open panel so we can restore it after HUD re-renders
 let _prHudOpenPanel = null;
 let _prHudPanelTokenId = null;
 let _prHudPanelWasOpen = false;
@@ -11,6 +10,23 @@ function _prHudRemoveOpenPanel() {
   } else {
     _prHudPanelWasOpen = false;
   }
+}
+
+const _prHudSaves = new WeakMap();
+
+function _prHudGroupsOf(tokenDoc) {
+  const pending = _prHudSaves.get(tokenDoc);
+  return pending ? new Set(pending.groups) : _prHudReadViewerGroups(tokenDoc);
+}
+
+function _prHudCommit(tokenDoc, groups) {
+  let pending = _prHudSaves.get(tokenDoc);
+  if (!pending) {
+    pending = { queue: prSaveQueue(() => _prHudSaves.delete(tokenDoc)) };
+    _prHudSaves.set(tokenDoc, pending);
+  }
+  const mine = pending.groups = new Set(groups);
+  return pending.queue(() => prCommitViewerGroups(tokenDoc, mine, { render: false }));
 }
 
 Hooks.on("renderTokenHUD", function(hud, html, _data) {
@@ -33,13 +49,13 @@ Hooks.on("renderTokenHUD", function(hud, html, _data) {
   _prHudRemoveOpenPanel();
   _prHudPanelTokenId = tokenDoc.id;
 
-  const currentGroups = _prHudReadViewerGroups(tokenDoc);
+  const currentGroups = _prHudGroupsOf(tokenDoc);
   const effectGroups = prGetActiveGroupsForToken(tokenDoc);
 
   const btn = document.createElement("div");
   btn.className = "control-icon pr-hud-btn" + ((currentGroups.size + effectGroups.size) > 0 ? " pr-hud-active" : "");
   btn.dataset.tooltip = game.i18n.localize("perceived-reality.HUD.ButtonTooltip");
-  btn.innerHTML = '<i class="fa-solid fa-eye-low-vision"></i>';
+  btn.innerHTML = `<i class="${PR_MODULE_ICON}"></i>`;
 
   const leftCol = el.querySelector(".col.left");
   if (leftCol) leftCol.appendChild(btn);
@@ -178,7 +194,7 @@ function _prHudBuildPanel(currentGroups, btn, tokenDoc, effectGroups = new Set()
       }
       btn.classList.toggle("pr-hud-active", (localGroups.size + effectGroups.size) > 0);
 
-      await prCommitViewerGroups(tokenDoc, localGroups, { render: false });
+      await _prHudCommit(tokenDoc, localGroups);
     });
 
     panel.appendChild(row);
@@ -199,7 +215,7 @@ function _prHudGroupForStatus(statusId) {
 function _prHudMarkStatusGrid(grid) {
   const tokenDoc = canvas.tokens?.hud?.object?.document;
   if (!tokenDoc) return;
-  const groups = _prHudReadViewerGroups(tokenDoc);
+  const groups = _prHudGroupsOf(tokenDoc);
   for (const control of grid.querySelectorAll(".effect-control")) {
     const group = _prHudGroupForStatus(control.dataset.statusId);
     if (group) control.classList.toggle("active", groups.has(group.id));
@@ -218,13 +234,13 @@ async function _prHudOnStatusGrid(event) {
   if (!hudDoc) return;
   const targets = (canvas.tokens?.controlled ?? []).map(t => t.document);
   if (!targets.includes(hudDoc)) targets.push(hudDoc);
-  const add = (event.type === "click") && !_prHudReadViewerGroups(hudDoc).has(group.id);
-  for (const tokenDoc of targets) {
-    const groups = _prHudReadViewerGroups(tokenDoc);
+  const add = (event.type === "click") && !_prHudGroupsOf(hudDoc).has(group.id);
+  await Promise.all(targets.map(tokenDoc => {
+    const groups = _prHudGroupsOf(tokenDoc);
     if (add) groups.add(group.id);
     else groups.delete(group.id);
-    await prCommitViewerGroups(tokenDoc, groups, { render: false });
-  }
+    return _prHudCommit(tokenDoc, groups);
+  }));
 }
 
 Hooks.on("renderTokenHUD", function(_hud, html) {

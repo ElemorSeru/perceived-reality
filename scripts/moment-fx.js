@@ -61,8 +61,35 @@ function _prFxLedgerRead() {
   return Array.isArray(raw) ? foundry.utils.deepClone(raw) : [];
 }
 
-async function _prFxLedgerWrite(list) {
-  await game.settings.set(PR_MODULE_ID, "fxLedger", list);
+let _prFxLedgerQueue = Promise.resolve();
+
+// world settings change locally after the server responds
+function _prFxLedgerChange(change) {
+  const done = _prFxLedgerQueue.then(() => game.settings.set(PR_MODULE_ID, "fxLedger", change(_prFxLedgerRead())));
+  _prFxLedgerQueue = done.catch(err => console.error("[perceived-reality] fx ledger write failed:", err));
+  return done;
+}
+
+const _prFxLive = new Map();
+
+function _prFxPresetKey(name) {
+  return String(name ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "-");
+}
+
+function _prFxPresetOn(name, scene) {
+  try {
+    const live = FXMASTER.api.presets.listActive?.({ scene: scene?.uuid ?? undefined });
+    return Array.isArray(live) && live.includes(_prFxPresetKey(name));
+  } catch (err) {
+    console.warn("[perceived-reality] fxmaster active preset list failed:", err);
+    return false;
+  }
+}
+
+function _prFxPresetShared(record) {
+  const name = _prFxPresetKey(record.name);
+  return [..._prFxLive.values(), ..._prFxLedgerRead()].some(r => r.key !== record.key && r.mode === "preset" && !r.borrowed
+    && r.sceneId === record.sceneId && _prFxPresetKey(r.name) === name);
 }
 
 function _prFxPresetOverrides(cfg) {
@@ -77,12 +104,16 @@ function _prFxPresetOverrides(cfg) {
 window.prFxPlayGlobal = async function(clip, scene) {
   if (!prFxAvailable()) return null;
   const cfg = clip.config ?? {};
-  const record = { key: "pr-fx-" + clip.id + "-" + foundry.utils.randomID(8), sceneId: scene?.id ?? null, mode: cfg.mode };
+  const record = { key: "pr-fx-" + clip.id + "-" + foundry.utils.randomID(8), sceneId: scene?.id ?? null, mode: cfg.mode, owner: game.user.id };
   try {
     if (cfg.mode === "preset") {
       if (!cfg.preset) return null;
       record.name = cfg.preset;
-      await FXMASTER.api.presets.play(cfg.preset, Object.assign({ scene: scene?.uuid ?? undefined, silent: true }, _prFxPresetOverrides(cfg)));
+      _prFxLive.set(record.key, record);
+      // FXMaster identifies presets by name including ones already running
+      const on = _prFxPresetOn(cfg.preset, scene);
+      if (on && !_prFxPresetShared(record)) record.borrowed = true;
+      else if (!on) await FXMASTER.api.presets.play(cfg.preset, Object.assign({ scene: scene?.uuid ?? undefined, silent: true }, _prFxPresetOverrides(cfg)));
     } else {
       if (!cfg.type) return null;
       const def = { type: cfg.type, options: foundry.utils.deepClone(cfg.options ?? {}) };
@@ -90,26 +121,31 @@ window.prFxPlayGlobal = async function(clip, scene) {
       const payload = cfg.mode === "filter" ? { filters: [def] } : { particles: [def] };
       payload.scene = scene?.uuid ?? undefined;
       const res = await FXMASTER.api.effects.play(payload);
-      record.ids = Array.isArray(res) ? res : (res?.particles ?? res?.filters ?? []);
+      if (res === false) return null;
+      const made = Array.isArray(res) ? res : cfg.mode === "filter" ? res?.filters : res?.particles;
+      record.ids = Array.isArray(made) ? made.filter(id => typeof id === "string") : [];
+      if (!Array.isArray(made)) record.byDef = true;
+      else if (!record.ids.length) return null;
+      _prFxLive.set(record.key, record);
     }
   } catch (err) {
     console.error("[perceived-reality] fxmaster play failed:", err);
+    _prFxLive.delete(record.key);
     return null;
   }
-  const ledger = _prFxLedgerRead();
-  ledger.push(record);
-  await _prFxLedgerWrite(ledger);
+  await _prFxLedgerChange(list => list.concat(record));
   return record;
 };
 
 window.prFxStopGlobal = async function(record) {
   if (!record || !prFxAvailable()) return;
+  _prFxLive.delete(record.key);
   const scene = record.sceneId ? game.scenes.get(record.sceneId) : null;
   try {
     if (record.mode === "preset") {
-      await FXMASTER.api.presets.stop(record.name, { scene: scene?.uuid ?? undefined, silent: true });
+      if (!record.borrowed && !_prFxPresetShared(record)) await FXMASTER.api.presets.stop(record.name, { scene: scene?.uuid ?? undefined, silent: true });
     } else {
-      const entries = Array.isArray(record.ids) && record.ids.length ? record.ids : [record.def].filter(Boolean);
+      const entries = Array.isArray(record.ids) && record.ids.length ? record.ids : record.byDef ? [record.def].filter(Boolean) : [];
       if (entries.length) {
         const payload = record.mode === "filter" ? { filters: entries } : { particles: entries };
         payload.scene = scene?.uuid ?? undefined;
@@ -119,19 +155,24 @@ window.prFxStopGlobal = async function(record) {
   } catch (err) {
     console.error("[perceived-reality] fxmaster stop failed:", err);
   }
-  const ledger = _prFxLedgerRead().filter(r => r.key !== record.key);
-  await _prFxLedgerWrite(ledger);
+  await _prFxLedgerChange(list => list.filter(r => r.key !== record.key));
 };
+
+function _prFxOrphaned(record) {
+  if (record.owner) return record.owner === game.user.id || !game.users.get(record.owner)?.active;
+  return !game.users.some(u => u.active && u.isGM && u !== game.user);
+}
 
 Hooks.once("ready", async function() {
   if (!game.user.isGM) return;
   const ledger = _prFxLedgerRead();
-  if (!ledger.length) return;
+  const orphans = ledger.filter(_prFxOrphaned);
+  if (!orphans.length) return;
   if (!prFxAvailable()) {
-    await _prFxLedgerWrite([]);
+    await _prFxLedgerChange(list => list.filter(r => !orphans.some(o => o.key === r.key)));
     return;
   }
-  for (const record of ledger) {
+  for (const record of orphans) {
     await prFxStopGlobal(record);
   }
 });
@@ -190,18 +231,17 @@ window.prFxPlayLocal = function(clip) {
   prFxLocalActive.push(handle);
 };
 
-async function _prFxStopLocalHandle(handle) {
+function _prFxRemoveLocal(handle) {
   const i = prFxLocalActive.indexOf(handle);
-  if (i !== -1) prFxLocalActive.splice(i, 1);
+  if (i === -1) return;
+  prFxLocalActive.splice(i, 1);
   if (handle.timer) clearTimeout(handle.timer);
   try {
     if (handle.kind === "filter") {
-      await handle.filter.stop?.();
       if (Array.isArray(handle.target.filters)) {
         handle.target.filters = handle.target.filters.filter(f => f !== handle.filter);
       }
     } else {
-      if (typeof handle.eff.fadeOut === "function") await handle.eff.fadeOut({ timeout: _PR_FX_FADE_MS });
       handle.eff.stop?.();
       handle.eff.parent?.removeChild?.(handle.eff);
       handle.eff.destroy?.({ children: true });
@@ -211,13 +251,31 @@ async function _prFxStopLocalHandle(handle) {
   }
 }
 
+async function _prFxStopLocalHandle(handle) {
+  if (handle.stopping) return;
+  handle.stopping = true;
+  if (handle.timer) clearTimeout(handle.timer);
+  handle.timer = null;
+  try {
+    if (handle.kind === "filter") await handle.filter.stop?.();
+    else if (typeof handle.eff.fadeOut === "function") await handle.eff.fadeOut({ timeout: _PR_FX_FADE_MS });
+  } catch (err) {
+    console.warn("[perceived-reality] local fxmaster stop failed:", err);
+  }
+  _prFxRemoveLocal(handle);
+}
+
 window.prFxStopAllLocal = function() {
   for (const handle of prFxLocalActive.slice()) _prFxStopLocalHandle(handle);
 };
 
+// canvas.environment and canvas.stage aren't rebuilt on redraw
 Hooks.on("canvasTearDown", function() {
   for (const handle of prFxLocalActive.slice()) {
-    if (handle.timer) clearTimeout(handle.timer);
+    if (handle.kind === "filter" && !handle.stopping) {
+      handle.stopping = true;
+      Promise.resolve().then(() => handle.filter.stop?.()).catch(err => console.debug("[perceived-reality] local fxmaster filter stop:", err));
+    }
+    _prFxRemoveLocal(handle);
   }
-  prFxLocalActive.length = 0;
 });

@@ -6,8 +6,12 @@ const PR_PW_TYPES = [
   { type: "token", collection: "tokens", layer: "tokens", doc: "Token", label: "Tokens", kind: "KindToken", icon: "fa-solid fa-user", section: ".pr-token-section" },
   { type: "tile", collection: "tiles", layer: "tiles", doc: "Tile", label: "Tiles", kind: "KindTile", icon: "fa-solid fa-cubes", section: ".pr-tile-section" },
   { type: "light", collection: "lights", layer: "lighting", doc: "AmbientLight", label: "Lights", kind: "KindLight", icon: "fa-regular fa-lightbulb", section: ".pr-light-section" },
-  { type: "wall", collection: "walls", layer: "walls", doc: "Wall", label: "Doors", kind: "KindDoor", icon: "fa-solid fa-door-closed", section: ".pr-wall-section" }
+  { type: "wall", collection: "walls", layer: "walls", doc: "Wall", label: "Doors", kind: "KindDoor", icon: "fa-solid fa-door-closed", section: ".pr-wall-section" },
+  { type: "region", collection: "regions", layer: "regions", doc: "Region", label: "Regions", kind: "KindRegion", icon: "fa-solid fa-vector-square", section: ".pr-region-groups-section" }
 ];
+
+const PR_PW_BEHAVIOR = { type: "behavior", icon: "fa-solid fa-child-reaching", section: ".pr-region-behavior-section" };
+const PR_PW_OUTLINE = { type: "outline", icon: "fa-regular fa-eye", section: ".pr-region-groups-section" };
 
 const PR_PW_IMAGE_EXT = /\.(png|jpe?g|webp|gif|svg|avif|bmp)$/i;
 
@@ -41,13 +45,15 @@ function _prPwSeenBy(doc) {
 
 function _prPwDisguised(doc) {
   const entries = doc.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES) ?? {};
-  return PR_PERCEPTION_GROUPS.map(g => g.id).filter(id => entries[id]?.img);
+  return PR_PERCEPTION_GROUPS.map(g => g.id).filter(id => entries[id]?.img && entries[id]?.enabled);
 }
 
 function _prPwTagged(type, doc) {
   if (_prPwSeenBy(doc).length) return true;
+  if (type === "region") return doc.behaviors.some(b => prBehaviorGroups(b).length > 0);
   if (type !== "token") return false;
-  return prReadViewerGroups(doc).size > 0 || prGetActiveGroupsForToken(doc).size > 0 || _prPwDisguised(doc).length > 0;
+  return prReadViewerGroups(doc).size > 0 || prGetActiveGroupsForToken(doc).size > 0 || _prPwDisguised(doc).length > 0
+    || (prTokenLightOwn(doc) && prTokenLightGroups(doc).length > 0);
 }
 
 function _prPwNearest(x, y) {
@@ -62,6 +68,7 @@ function _prPwNearest(x, y) {
 
 function _prPwName(type, doc) {
   if (type === "token") return doc.name || doc.id;
+  if (type === "region") return doc.name || _prPwLoc("Region");
   if (type === "tile") {
     const file = (doc.texture?.src ?? "").split("/").pop();
     if (!file) return _prPwLoc("Tile");
@@ -83,8 +90,44 @@ function _prPwThumbSrc(type, doc) {
   return PR_PW_IMAGE_EXT.test(src) ? src : null;
 }
 
+function _prPwBehaviorMatch(region, search) {
+  return region.behaviors.some(b => (b.name ?? "").toLowerCase().includes(search));
+}
+
+function _prPwTargets(entry) {
+  if (entry.t.type === "region") {
+    return entry.doc.behaviors.filter(b => !PR_REGION_NO_GROUPS.has(b.type)).map(doc => ({ t: PR_PW_BEHAVIOR, doc }));
+  }
+  if (entry.t.type === "behavior" && PR_REGION_NO_GROUPS.has(entry.doc.type)) return [];
+  return [entry];
+}
+
+function _prPwRegionSig(region) {
+  return region.behaviors.map(b => `${b.id}:${b.name}:${b.type}:${b.disabled}:${prBehaviorGroups(b).join("+")}`).join("|");
+}
+
+function _prPwRegionWarns(region) {
+  return region.behaviors.some(b => prBehaviorOverlaps(b).length > 0);
+}
+
+function _prPwPoint(type, doc) {
+  if (type !== "region") return prTargetPoint(type, doc);
+  const b = doc.object?.bounds;
+  return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
+}
+
 function _prPwLightColor(doc) {
   const color = doc.config?.color;
+  if (color === null || color === undefined) return null;
+  return typeof color === "number" ? "#" + color.toString(16).padStart(6, "0") : String(color);
+}
+
+function _prPwTokenLit(doc) {
+  return !!(doc.light?.dim || doc.light?.bright);
+}
+
+function _prPwTokenLightColor(doc) {
+  const color = doc.light?.color;
   if (color === null || color === undefined) return null;
   return typeof color === "number" ? "#" + color.toString(16).padStart(6, "0") : String(color);
 }
@@ -112,6 +155,9 @@ function _prPwShowRing(type, doc) {
     g.drawRoundedRect((b?.x ?? doc.x) - pad, (b?.y ?? doc.y) - pad, w + pad * 2, h + pad * 2, 8 / scale);
   } else if (type === "light") {
     g.drawCircle(doc.x, doc.y, size * 0.5);
+  } else if (type === "region") {
+    const b = doc.object?.bounds;
+    if (b) g.drawRect(b.x - pad, b.y - pad, b.width + pad * 2, b.height + pad * 2);
   } else {
     const c = doc.c ?? [0, 0, 0, 0];
     const mid = prTargetPoint("wall", doc);
@@ -157,6 +203,10 @@ function _prPwHitTest(point) {
     // alpha 0 so clear parts of the art still count
     const inside = tile.mesh?.containsCanvasPoint ? tile.mesh.containsCanvasPoint(point, 0) : tile.bounds?.contains(point.x, point.y);
     if (inside) hits.push({ type: "tile", doc: tile.document });
+  }
+  for (const region of canvas.regions?.placeables ?? []) {
+    const tree = region.document.polygonTree ?? region.polygonTree;
+    if (tree?.testPoint(point)) hits.push({ type: "region", doc: region.document });
   }
   return hits;
 }
@@ -316,8 +366,8 @@ Hooks.once("init", function() {
 
     static DEFAULT_OPTIONS = {
       id: "pr-perception-window",
-      classes: ["pr-perception-window"],
-      window: { title: "perceived-reality.Window.Title", icon: "fa-solid fa-eye-low-vision", resizable: true },
+      classes: ["pr-perception-window", "themed", "theme-dark"],
+      window: { title: "perceived-reality.Window.Title", icon: PR_MODULE_ICON, resizable: true },
       position: { width: 470, height: 640 }
     };
 
@@ -341,7 +391,12 @@ Hooks.once("init", function() {
       this._picking = false;
       this._pickSession = null;
       this._intended = new Map();
+      this._askedRows = new Map();
+      this._lightSplit = new Map();
+      this._saves = prSaveQueue(() => this._showSaved());
       this._saving = null;
+      this._expanded = new Set();
+      this._lightOpen = new Set();
       this.trace = { listBuilds: 0, sectionBuilds: 0, selectedBuilds: 0, rowsReplaced: 0, rowsUnchanged: 0, updatesIgnored: 0, writes: 0 };
     }
 
@@ -357,8 +412,14 @@ Hooks.once("init", function() {
         this._listen(`control${t.doc}`, () => this._queue({ selected: true }));
       }
       this._listen("renderSceneControls", () => this._queue({ selected: true }));
+      for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) {
+        this._listen(hook, behavior => {
+          if (behavior.parent?.parent?.id === canvas?.scene?.id) this._queue({ section: "region", selected: true });
+        });
+      }
       this._listen("canvasReady", () => {
         this._picks = [];
+        this._lightOpen.clear();
         this._dropStalePreview();
         this._queue({ all: true });
       });
@@ -387,7 +448,7 @@ Hooks.once("init", function() {
     async _onClose(options) {
       for (const [name, id] of this._hookIds) Hooks.off(name, id);
       this._hookIds = [];
-      if (this._frame) cancelAnimationFrame(this._frame);
+      if (this._frame) this._frameView?.cancelAnimationFrame(this._frame);
       this._frame = 0;
       this._setPicking(false);
       _prPwHideRing();
@@ -413,13 +474,17 @@ Hooks.once("init", function() {
         return;
       }
       const relevant = change.flags?.[PR_MODULE_ID] !== undefined || "name" in change || "texture" in change
-        || "door" in change || "detectionModes" in change || "config" in change;
+        || "door" in change || "detectionModes" in change || "config" in change || "color" in change || "light" in change;
       if (!relevant) {
         this.trace.updatesIgnored++;
         return;
       }
       if (t.type === "wall" && "door" in change) {
         this._queue({ section: "wall", selected: true });
+        return;
+      }
+      if (t.type === "region") {
+        this._queue({ section: "region", selected: true });
         return;
       }
       this._queue({ doc: [t, doc] });
@@ -449,7 +514,10 @@ Hooks.once("init", function() {
       if (view) p.view = true;
       if (section) p.sections.add(section);
       if (doc) p.docs.set(`${doc[0].type}.${doc[1].id}`, doc);
-      if (!this._frame) this._frame = requestAnimationFrame(() => this._flush());
+      if (!this._frame) {
+        this._frameView = this.element?.ownerDocument?.defaultView ?? window;
+        this._frame = this._frameView.requestAnimationFrame(() => this._flush());
+      }
     }
 
     _flush() {
@@ -525,7 +593,7 @@ Hooks.once("init", function() {
         cols.appendChild(img);
       }
       for (let i = 0; i < 3; i++) cols.appendChild(_prPwEl("span"));
-      root.appendChild(cols);
+      this._cols = cols;
 
       this._list = _prPwEl("div", "pr-pw-list");
       root.appendChild(this._list);
@@ -556,7 +624,7 @@ Hooks.once("init", function() {
     _buildList() {
       this.trace.listBuilds++;
       const keep = this._list.scrollTop;
-      this._list.innerHTML = "";
+      this._list.replaceChildren(this._cols);
       this._selEl = null;
       this._secEls = {};
       this._root.classList.toggle("pr-pw-mode-sees", this._mode === "sees");
@@ -671,8 +739,13 @@ Hooks.once("init", function() {
 
     _matches(t, doc, name) {
       if (this._filter === "tagged" && !_prPwTagged(t.type, doc)) return false;
-      if (this._search && !(name ?? _prPwName(t.type, doc)).toLowerCase().includes(this._search)) return false;
+      if (this._search && !(name ?? _prPwName(t.type, doc)).toLowerCase().includes(this._search)
+        && !(t.type === "region" && _prPwBehaviorMatch(doc, this._search))) return false;
       return true;
+    }
+
+    _regionOpen(region) {
+      return this._expanded.has(region.id) || (!!this._search && _prPwBehaviorMatch(region, this._search));
     }
 
     _buildSection(type) {
@@ -687,7 +760,11 @@ Hooks.once("init", function() {
         .sort((a, b) => names.get(a).localeCompare(names.get(b)));
       count.textContent = String(docs.length);
       if (!docs.length) body.appendChild(_prPwEl("div", "pr-pw-empty", _prPwLoc("NothingMatches")));
-      for (const doc of docs) body.appendChild(this._buildRow(t, doc));
+      for (const doc of docs) {
+        body.appendChild(this._buildRow(t, doc));
+        if (type === "region" && this._regionOpen(doc)) for (const row of this._buildRegionRows(doc)) body.appendChild(row);
+        if (type === "token" && this._lightShown(doc)) body.appendChild(this._buildLightRow(doc));
+      }
       this._place(sec, type);
       this._secEls[type] = sec;
     }
@@ -732,7 +809,10 @@ Hooks.once("init", function() {
         });
         head.appendChild(clear);
         if (entries.length > 1) body.appendChild(this._buildBulkRow(entries));
-        for (const entry of entries) body.appendChild(this._buildRow(entry.t, entry.doc, entry.picked, true));
+        for (const entry of entries) {
+          body.appendChild(this._buildRow(entry.t, entry.doc, entry.picked, true));
+          if (entry.t.type === "token" && this._lightShown(entry.doc)) body.appendChild(this._buildLightRow(entry.doc));
+        }
       }
       this._place(sec, "selected");
       this._selEl = sec;
@@ -786,25 +866,31 @@ Hooks.once("init", function() {
     }
 
     _sig(t, doc) {
-      const parts = [this._mode, _prPwName(t.type, doc), _prPwThumbSrc(t.type, doc), _prPwLightColor(doc), _prPwSeenBy(doc).join()];
+      const parts = [this._mode, _prPwName(t.type, doc), _prPwThumbSrc(t.type, doc), _prPwLightColor(doc), [...this._groupsFor("seenby", t, doc)].join()];
       if (t.type === "token") {
-        parts.push([...prReadViewerGroups(doc)].sort().join(), [...prGetActiveGroupsForToken(doc)].sort().join(), _prPwDisguised(doc).join());
+        const light = this._intended.get(`light.${doc.id}`);
+        parts.push([...this._groupsFor("sees", t, doc)].sort().join(), [...prGetActiveGroupsForToken(doc)].sort().join(), _prPwDisguised(doc).join());
+        parts.push(this._lightOpen.has(doc.id), light ? light.own : prTokenLightOwn(doc), (light?.groups ?? prTokenLightSaved(doc) ?? []).join(), _prPwTokenLit(doc), _prPwTokenLightColor(doc));
       }
+      if (t.type === "region") parts.push(_prPwRegionSig(doc), this._regionOpen(doc));
       return JSON.stringify(parts);
     }
 
-    _groupState(docs, groupId) {
-      if (this._mode === "seenby") {
-        return { count: docs.filter(d => _prPwSeenBy(d).includes(groupId)).length, effect: false };
-      }
-      const count = docs.filter(d => prReadViewerGroups(d).has(groupId)).length;
-      const effect = !count && docs.some(d => prGetActiveGroupsForToken(d).has(groupId));
+    _showSaved() {
+      const rows = [...this._intended.keys()].map(key => this._askedRows.get(key)).filter(Boolean);
+      this._intended.clear();
+      this._askedRows.clear();
+      if (this.rendered) for (const row of rows) this._queue({ doc: row });
+    }
+
+    _groupState(entries, groupId) {
+      const count = entries.filter(e => this._groupsFor(this._mode, e.t, e.doc).has(groupId)).length;
+      const effect = this._mode !== "seenby" && !count && entries.some(e => prGetActiveGroupsForToken(e.doc).has(groupId));
       return { count, effect };
     }
 
     _appendChips(row, entries, bulk) {
-      const usable = entries.filter(e => this._editable(e.t));
-      const docs = usable.map(e => e.doc);
+      const usable = entries.flatMap(_prPwTargets).filter(e => this._editable(e.t));
       for (const group of PR_PERCEPTION_GROUPS) {
         const chip = _prPwEl("button", "pr-pw-chip");
         chip.type = "button";
@@ -820,7 +906,7 @@ Hooks.once("init", function() {
           continue;
         }
         const label = prGetGroupLabel(group.id);
-        const { count, effect } = this._groupState(docs, group.id);
+        const { count, effect } = this._groupState(usable, group.id);
         chip.classList.toggle("pr-pw-on", count > 0 && count === usable.length);
         chip.classList.toggle("pr-pw-mixed", count > 0 && count < usable.length);
         chip.classList.toggle("pr-pw-effect", effect);
@@ -840,8 +926,8 @@ Hooks.once("init", function() {
       const thumb = _prPwEl("span", "pr-pw-thumb");
       thumb.appendChild(_prPwEl("i", "fa-solid fa-layer-group"));
       who.appendChild(thumb);
-      const key = this._mode === "sees" ? "AllTokens" : "AllSelected";
       const n = entries.filter(e => this._editable(e.t)).length;
+      const key = this._mode === "sees" ? (n === 1 ? "AllTokensOne" : "AllTokens") : "AllSelected";
       who.appendChild(_prPwEl("span", "pr-pw-name", _prPwFormat(key, { count: n })));
       row.appendChild(who);
       this._appendChips(row, entries, true);
@@ -867,14 +953,16 @@ Hooks.once("init", function() {
         thumb.appendChild(img);
       } else {
         const icon = _prPwEl("i", t.icon);
-        const color = t.type === "light" ? _prPwLightColor(doc) : null;
+        const color = t.type === "light" ? _prPwLightColor(doc) : t.type === "region" ? doc.color?.css ?? null : null;
         if (color) icon.style.color = color;
         thumb.appendChild(icon);
       }
       who.appendChild(thumb);
       const name = _prPwEl("span", "pr-pw-name", _prPwName(t.type, doc));
       name.title = _prPwLoc("MoveTo");
+      if (t.type === "region" && _prPwRegionWarns(doc)) name.prepend(_prPwEl("i", "fa-solid fa-triangle-exclamation pr-pw-warn"));
       who.appendChild(name);
+      if (t.type === "token" && this._mode === "seenby") who.appendChild(this._lightButton(doc));
       if (picked) who.appendChild(_prPwEl("span", "pr-pw-tag", _prPwLoc("Picked")));
       if (inSelected) {
         const desel = _prPwEl("button", "pr-pw-desel");
@@ -887,7 +975,7 @@ Hooks.once("init", function() {
         });
         who.appendChild(desel);
       }
-      who.addEventListener("click", () => prLocatePoint(prTargetPoint(t.type, doc)));
+      who.addEventListener("click", () => prLocatePoint(_prPwPoint(t.type, doc)));
       row.appendChild(who);
 
       this._appendChips(row, [{ t, doc }], false);
@@ -901,12 +989,26 @@ Hooks.once("init", function() {
         mask.classList.toggle("pr-pw-on", disguised.length > 0);
         mask.addEventListener("click", () => this._openConfig(doc, ".pr-token-disguise-section"));
         row.appendChild(mask);
+      } else if (t.type === "region") {
+        const open = this._expanded.has(doc.id);
+        const list = this._iconButton(open ? "fa-solid fa-caret-down" : "fa-solid fa-list", _prPwLoc(open ? "RegionHide" : "RegionShow"));
+        list.classList.add("pr-pw-expand");
+        list.classList.toggle("pr-pw-on", open);
+        list.addEventListener("click", () => {
+          if (this._expanded.has(doc.id)) this._expanded.delete(doc.id);
+          else this._expanded.add(doc.id);
+          const keep = this._list.scrollTop;
+          this._buildSection("region");
+          if (inSelected) this._buildSelected();
+          this._list.scrollTop = keep;
+        });
+        row.appendChild(list);
       } else {
         row.appendChild(_prPwEl("span"));
       }
 
       const move = this._iconButton("fa-solid fa-location-crosshairs", _prPwLoc("MoveTo"));
-      move.addEventListener("click", () => prLocatePoint(prTargetPoint(t.type, doc)));
+      move.addEventListener("click", () => prLocatePoint(_prPwPoint(t.type, doc)));
       row.appendChild(move);
 
       const config = this._iconButton("fa-solid fa-gear", _prPwLoc("OpenConfig"));
@@ -914,6 +1016,158 @@ Hooks.once("init", function() {
       row.appendChild(config);
 
       row.addEventListener("mouseenter", () => _prPwShowRing(t.type, doc));
+      row.addEventListener("mouseleave", () => _prPwHideRing());
+      return row;
+    }
+
+    _lightShown(doc) {
+      return this._mode === "seenby" && this._lightOpen.has(doc.id);
+    }
+
+    _lightButton(doc) {
+      const open = this._lightOpen.has(doc.id);
+      const lit = _prPwTokenLit(doc);
+      const btn = _prPwEl("button", "pr-pw-light");
+      btn.type = "button";
+      btn.title = _prPwLoc(open ? "LightHide" : "LightShow");
+      btn.classList.toggle("pr-pw-on", open);
+      btn.classList.toggle("pr-pw-own", prTokenLightOwn(doc));
+      const icon = _prPwEl("i", lit ? "fa-solid fa-lightbulb" : "fa-regular fa-lightbulb");
+      const color = lit ? _prPwTokenLightColor(doc) : null;
+      if (color) icon.style.color = color;
+      btn.appendChild(icon);
+      btn.addEventListener("click", event => {
+        event.stopPropagation();
+        if (this._lightOpen.has(doc.id)) this._lightOpen.delete(doc.id);
+        else this._lightOpen.add(doc.id);
+        this._refreshDoc(PR_PW_TYPES[0], doc);
+      });
+      return btn;
+    }
+
+    _lightStateFor(doc) {
+      const state = prTokenLightState(doc);
+      const asked = this._intended.get(`light.${doc.id}`);
+      return asked ? { ...state, own: asked.own, saved: asked.groups ?? state.saved } : state;
+    }
+
+    _buildLightRow(doc) {
+      const row = _prPwEl("div", "pr-pw-row pr-pw-sub pr-pw-light-row");
+      row.dataset.key = `light.${doc.id}`;
+      const lit = _prPwTokenLit(doc);
+      row.classList.toggle("pr-pw-unlit", !lit);
+      const who = _prPwEl("div", "pr-pw-who");
+      const thumb = _prPwEl("span", "pr-pw-thumb");
+      const icon = _prPwEl("i", lit ? "fa-solid fa-lightbulb" : "fa-regular fa-lightbulb");
+      const color = lit ? _prPwTokenLightColor(doc) : null;
+      if (color) icon.style.color = color;
+      thumb.appendChild(icon);
+      who.appendChild(thumb);
+      const name = _prPwEl("span", "pr-pw-name", _prPwLoc("LightRow"));
+      name.title = _prPwLoc(lit ? "MoveTo" : "LightUnlit");
+      who.appendChild(name);
+      who.addEventListener("click", () => prLocatePoint(_prPwPoint("token", doc)));
+      row.appendChild(who);
+
+      const state = this._lightStateFor(doc);
+      const groups = state.own ? (state.saved ?? []) : state.token;
+      for (const group of PR_PERCEPTION_GROUPS) {
+        const chip = _prPwEl("button", "pr-pw-chip");
+        chip.type = "button";
+        chip.dataset.group = group.id;
+        const img = _prPwEl("img");
+        img.src = group.icon;
+        img.alt = "";
+        chip.appendChild(img);
+        const label = prGetGroupLabel(group.id);
+        chip.classList.toggle("pr-pw-on", groups.includes(group.id));
+        chip.classList.toggle("pr-pw-follow", !state.own);
+        chip.title = state.own ? label : _prPwFormat("LightChipSame", { label });
+        chip.addEventListener("click", event => {
+          event.stopPropagation();
+          this._toggleLight(doc, { type: "chip", group: group.id });
+        });
+        row.appendChild(chip);
+      }
+
+      const link = this._iconButton(state.own ? "fa-solid fa-link-slash" : "fa-solid fa-link", _prPwLoc(state.own ? "LightOwn" : "LightSame"));
+      link.classList.add("pr-pw-link");
+      link.classList.toggle("pr-pw-on", !state.own);
+      link.addEventListener("click", () => this._toggleLight(doc, { type: "link" }));
+      row.appendChild(link);
+      const move = this._iconButton("fa-solid fa-location-crosshairs", _prPwLoc("MoveTo"));
+      move.addEventListener("click", () => prLocatePoint(_prPwPoint("token", doc)));
+      row.appendChild(move);
+      const config = this._iconButton("fa-solid fa-gear", _prPwLoc("OpenConfig"));
+      config.addEventListener("click", () => this._openConfig(doc, ".pr-token-light-section"));
+      row.appendChild(config);
+
+      row.addEventListener("mouseenter", () => _prPwShowRing("token", doc));
+      row.addEventListener("mouseleave", () => _prPwHideRing());
+      return row;
+    }
+
+    _toggleLight(doc, action) {
+      const key = `light.${doc.id}`;
+      const state = this._lightStateFor(doc);
+      let next = prNextTokenLight(state, action);
+      const token = [...this._groupsFor("seenby", PR_PW_TYPES[0], doc)];
+      if (action.type === "chip" && next.own && next.groups.length === token.length && token.every(g => next.groups.includes(g))) {
+        next = { own: false, groups: state.own ? next.groups : state.saved };
+      }
+      const split = this._lightSplit.get(doc.id);
+      if (split && !(state.own && JSON.stringify(state.saved ?? null) === JSON.stringify(split.after))) this._lightSplit.delete(doc.id);
+      else if (split && !next.own) {
+        next = { ...next, groups: split.before ?? state.token };
+        this._lightSplit.delete(doc.id);
+      } else if (split) split.after = next.groups;
+      if (!state.own && next.own && action.type === "chip") this._lightSplit.set(doc.id, { before: state.saved, after: next.groups });
+      this._intended.set(key, next);
+      this._askedRows.set(key, [PR_PW_TYPES[0], doc]);
+      this._queue({ doc: [PR_PW_TYPES[0], doc] });
+      this.trace.writes++;
+      this._saving = this._saves(() => prCommitTokenLight([{ doc, ...next }]));
+      return this._saving;
+    }
+
+    _buildRegionRows(region) {
+      const behaviors = [...region.behaviors].sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0) || (a.name ?? "").localeCompare(b.name ?? ""));
+      const rows = behaviors.map(b => this._buildSubRow(PR_PW_BEHAVIOR, b, region));
+      rows.push(this._buildSubRow(PR_PW_OUTLINE, region, region));
+      return rows;
+    }
+
+    _buildSubRow(t, doc, region) {
+      const row = _prPwEl("div", "pr-pw-row pr-pw-sub");
+      row.dataset.key = `${t.type}.${doc.id}`;
+      if (!this._editable(t)) row.classList.add("pr-pw-off");
+      const who = _prPwEl("div", "pr-pw-who");
+      const thumb = _prPwEl("span", "pr-pw-thumb");
+      const behavior = t.type === "behavior";
+      thumb.appendChild(_prPwEl("i", behavior ? CONFIG.RegionBehavior.typeIcons?.[doc.type] ?? t.icon : t.icon));
+      who.appendChild(thumb);
+      const label = behavior ? doc.name || game.i18n.localize(CONFIG.RegionBehavior.typeLabels?.[doc.type] ?? doc.type) : _prPwLoc("RegionOutline");
+      const name = _prPwEl("span", "pr-pw-name", label);
+      if (behavior && prBehaviorOverlaps(doc).length) {
+        const warn = _prPwEl("i", "fa-solid fa-triangle-exclamation pr-pw-warn");
+        warn.title = prBehaviorOverlaps(doc).join("\n");
+        name.prepend(warn);
+      }
+      if (behavior && PR_REGION_VIEW_TYPES.has(doc.type)) {
+        const eye = _prPwEl("i", "fa-solid fa-eye pr-pw-view");
+        eye.title = game.i18n.localize("perceived-reality.RegionConfig.ViewTooltip");
+        name.appendChild(eye);
+      }
+      who.appendChild(name);
+      who.addEventListener("click", () => prLocatePoint(_prPwPoint("region", region)));
+      row.appendChild(who);
+      this._appendChips(row, [{ t, doc }], false);
+      row.appendChild(_prPwEl("span"));
+      row.appendChild(_prPwEl("span"));
+      const config = this._iconButton("fa-solid fa-gear", _prPwLoc(behavior ? "OpenBehavior" : "OpenConfig"));
+      config.addEventListener("click", () => this._openConfig(doc, t.section));
+      row.appendChild(config);
+      row.addEventListener("mouseenter", () => _prPwShowRing("region", region));
       row.addEventListener("mouseleave", () => _prPwHideRing());
       return row;
     }
@@ -926,8 +1180,9 @@ Hooks.once("init", function() {
       return btn;
     }
 
-    _refreshDoc(t, doc) {
+    _refreshDoc(t, doc, force = false) {
       if (!this._list) return;
+      if (t.type === "behavior" || t.type === "outline") return this._refreshSubRow(t, doc);
       const live = canvas?.scene?.[t.collection]?.get(doc.id);
       const section = this._secEls[t.type];
       const inSection = !!section?.querySelector(`.pr-pw-row[data-key="${t.type}.${doc.id}"]`);
@@ -937,22 +1192,36 @@ Hooks.once("init", function() {
       const sig = live ? this._sig(t, live) : null;
       const inSelected = !!this._selEl?.querySelector(`.pr-pw-row[data-key="${t.type}.${doc.id}"]`);
       for (const row of this._list.querySelectorAll(`.pr-pw-row[data-key="${t.type}.${doc.id}"]`)) {
-        if (sig && row.dataset.sig === sig) {
+        if (!force && sig && row.dataset.sig === sig) {
           this.trace.rowsUnchanged++;
           continue;
         }
         this.trace.rowsReplaced++;
+        const light = row.nextElementSibling?.dataset.key === `light.${doc.id}` ? row.nextElementSibling : null;
+        light?.remove();
         if (!live) {
           row.remove();
           continue;
         }
-        row.replaceWith(this._buildRow(t, live, row.classList.contains("pr-pw-picked"), !!row.closest(".pr-pw-sel")));
+        const fresh = this._buildRow(t, live, row.classList.contains("pr-pw-picked"), !!row.closest(".pr-pw-sel"));
+        row.replaceWith(fresh);
+        if (t.type === "token" && this._lightShown(live)) fresh.after(this._buildLightRow(live));
       }
       const bulk = this._selEl?.querySelector(".pr-pw-bulk");
       if (bulk && inSelected) {
         const entries = this._selectionEntries();
         if (entries.length > 1) bulk.replaceWith(this._buildBulkRow(entries));
       }
+    }
+
+    _refreshSubRow(t, doc) {
+      const region = canvas?.scene?.regions?.get(t.type === "outline" ? doc.id : doc.parent?.id);
+      const live = t.type === "outline" ? region : region?.behaviors.get(doc.id);
+      for (const row of this._list.querySelectorAll(`.pr-pw-row[data-key="${t.type}.${doc.id}"]`)) {
+        if (live) row.replaceWith(this._buildSubRow(t, live, region));
+        else row.remove();
+      }
+      if (region && t.type === "behavior") this._refreshDoc(PR_PW_TYPES.find(x => x.type === "region"), region, true);
     }
 
     _updateFoot() {
@@ -991,14 +1260,14 @@ Hooks.once("init", function() {
         else groups.add(groupId);
         const key = `${mode}.${e.t.type}.${e.doc.id}`;
         this._intended.set(key, groups);
+        this._askedRows.set(key, [e.t, e.doc]);
+        this._queue({ doc: [e.t, e.doc] });
         return { key, doc: e.doc, groups };
       });
       this.trace.writes += changes.length;
-      this._saving = (this._saving ?? Promise.resolve()).catch(() => {}).then(async () => {
+      this._saving = this._saves(async () => {
         if (mode === "seenby") await prCommitSeenByGroups(changes.map(c => ({ doc: c.doc, groups: [...c.groups] })));
         else for (const c of changes) await prCommitViewerGroups(c.doc, c.groups, { render: false });
-      }).finally(() => {
-        for (const c of changes) if (this._intended.get(c.key) === c.groups) this._intended.delete(c.key);
       });
       return this._saving;
     }
@@ -1057,7 +1326,7 @@ window.prTogglePerceptionWindow = function() {
 // v12 passes arrays of controls and tools, v13+ records
 Hooks.on("getSceneControlButtons", controls => {
   if (!game.user?.isGM) return;
-  const tool = { name: PR_PW_TOOL, title: "perceived-reality.Window.ToolTitle", icon: "fa-solid fa-eye-low-vision", button: true };
+  const tool = { name: PR_PW_TOOL, title: "perceived-reality.Window.ToolTitle", icon: PR_MODULE_ICON, button: true };
   if (Array.isArray(controls)) {
     for (const name of ["token", "tiles", "lighting", "walls"]) {
       const bar = controls.find(c => c.name === name);
@@ -1083,7 +1352,7 @@ async function _prPwOpenForScene(sceneId) {
 Hooks.on("getSceneDirectoryEntryContext", (html, entries) => {
   entries.push({
     name: "perceived-reality.Window.MenuOpen",
-    icon: '<i class="fa-solid fa-eye-low-vision"></i>',
+    icon: `<i class="${PR_MODULE_ICON}"></i>`,
     condition: () => game.user.isGM,
     callback: li => _prPwOpenForScene(li?.data?.("documentId") ?? li?.[0]?.dataset?.documentId)
   });
@@ -1100,7 +1369,7 @@ Hooks.on("getSceneContextOptions", (app, entries) => {
   entries.push({
     name: "perceived-reality.Window.MenuOpen",
     label: "perceived-reality.Window.MenuOpen",
-    icon: '<i class="fa-solid fa-eye-low-vision"></i>',
+    icon: `<i class="${PR_MODULE_ICON}"></i>`,
     condition: () => game.user.isGM,
     visible: () => game.user.isGM,
     callback: target => _prPwOpenForScene(_prPwSceneIdOf(target)),

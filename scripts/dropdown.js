@@ -21,8 +21,10 @@ function _prDropdownShow(select) {
   if (select.disabled) return;
   _prDropdownClose();
   select.focus();
-  const style = getComputedStyle(select);
-  const list = document.createElement("div");
+  const doc = select.ownerDocument;
+  const view = doc.defaultView;
+  const style = view.getComputedStyle(select);
+  const list = doc.createElement("div");
   list.className = "pr-dropdown";
   list.setAttribute("role", "listbox");
   list.style.fontSize = style.fontSize;
@@ -34,12 +36,12 @@ function _prDropdownShow(select) {
   if (accent) list.style.setProperty("--pr-dd-accent", accent);
 
   const items = [];
-  const addOption = (option, parent) => {
-    const row = document.createElement("div");
+  const addOption = (option, parent, home = list) => {
+    const row = doc.createElement("div");
     row.className = "pr-dropdown-option";
     row.setAttribute("role", "option");
     row.textContent = option.textContent;
-    if (option.dataset.note) row.appendChild(Object.assign(document.createElement("span"), { className: "pr-dropdown-note", textContent: option.dataset.note }));
+    if (option.dataset.note) row.appendChild(Object.assign(doc.createElement("span"), { className: "pr-dropdown-note", textContent: option.dataset.note }));
     if (option.disabled || parent?.disabled) row.classList.add("disabled");
     if (option.selected) row.classList.add("selected");
     row.setAttribute("aria-selected", String(option.selected));
@@ -47,47 +49,53 @@ function _prDropdownShow(select) {
     row.addEventListener("pointermove", () => _prDropdownActivate(index, false));
     row.addEventListener("click", () => _prDropdownPick(index));
     items.push({ row, option, disabled: row.classList.contains("disabled") });
-    list.appendChild(row);
+    home.appendChild(row);
   };
   for (const child of select.children) {
     if (child.tagName === "OPTGROUP") {
-      const head = document.createElement("div");
+      const section = doc.createElement("div");
+      section.className = "pr-dropdown-section";
+      const head = doc.createElement("div");
       head.className = "pr-dropdown-group";
       if (child.dataset.tone) head.dataset.tone = child.dataset.tone;
-      if (child.dataset.icon) head.appendChild(Object.assign(document.createElement("i"), { className: child.dataset.icon }));
-      head.appendChild(document.createTextNode(child.label));
-      list.appendChild(head);
-      for (const option of child.children) addOption(option, child);
+      if (child.dataset.icon) head.appendChild(Object.assign(doc.createElement("i"), { className: child.dataset.icon }));
+      head.appendChild(doc.createTextNode(child.label));
+      const count = [...child.children].filter(option => !option.hasAttribute("data-placeholder")).length;
+      head.appendChild(Object.assign(doc.createElement("span"), { className: "pr-dropdown-count", textContent: count.toLocaleString(game.i18n.lang) }));
+      section.appendChild(head);
+      for (const option of child.children) addOption(option, child, section);
+      list.classList.add("pr-dropdown-grouped");
+      list.appendChild(section);
     } else if (child.tagName === "OPTION") addOption(child, null);
   }
   if (!items.length) return;
 
-  document.body.appendChild(list);
-  _prDropdownOpen = { select, list, items, active: -1, typed: "", typedAt: 0 };
-  _prDropdownActivate(Math.max(0, items.findIndex(i => i.option.selected)), true);
+  doc.body.appendChild(list);
+  _prDropdownOpen = { select, list, items, doc, view, active: -1, typed: "", typedAt: 0 };
   _prDropdownPlace();
-  document.addEventListener("pointerdown", _prDropdownOutside, true);
-  window.addEventListener("resize", _prDropdownClose);
+  _prDropdownActivate(Math.max(0, items.findIndex(i => i.option.selected)), true);
+  doc.addEventListener("pointerdown", _prDropdownOutside, true);
+  view.addEventListener("resize", _prDropdownClose);
   const follow = () => {
     if (_prDropdownOpen?.list !== list) return;
-    if (!select.isConnected || !select.offsetParent) { _prDropdownClose(); return; }
+    if (!select.isConnected || !select.offsetParent || (select.ownerDocument !== doc)) { _prDropdownClose(); return; }
     _prDropdownPlace();
-    requestAnimationFrame(follow);
+    view.requestAnimationFrame(follow);
   };
-  requestAnimationFrame(follow);
+  view.requestAnimationFrame(follow);
 }
 
 function _prDropdownPlace() {
-  const { select, list } = _prDropdownOpen;
+  const { select, list, view } = _prDropdownOpen;
   const rect = select.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom - 8;
+  const below = view.innerHeight - rect.bottom - 8;
   const above = rect.top - 8;
   const wanted = Math.min(list.scrollHeight, 320);
   const up = below < wanted && above > below;
   list.style.minWidth = rect.width + "px";
   list.style.maxHeight = Math.max(80, Math.min(320, up ? above : below)) + "px";
   const width = list.offsetWidth;
-  list.style.left = Math.max(4, Math.min(rect.left, window.innerWidth - width - 4)) + "px";
+  list.style.left = Math.max(4, Math.min(rect.left, view.innerWidth - width - 4)) + "px";
   list.style.top = up ? Math.max(4, rect.top - list.offsetHeight - 2) + "px" : (rect.bottom + 2) + "px";
 }
 
@@ -177,6 +185,6 @@ function _prDropdownClose() {
   if (!open) return;
   _prDropdownOpen = null;
   open.list.remove();
-  document.removeEventListener("pointerdown", _prDropdownOutside, true);
-  window.removeEventListener("resize", _prDropdownClose);
+  open.doc.removeEventListener("pointerdown", _prDropdownOutside, true);
+  open.view.removeEventListener("resize", _prDropdownClose);
 }

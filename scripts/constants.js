@@ -2,7 +2,13 @@ console.log("[perceived-reality] Loading module...");
 
 window.PR_MODULE_ID = "perceived-reality";
 
+window.PR_MODULE_ICON = "fa-solid fa-eye-low-vision";
+
 window.PR_FLAG_PERCEPTION_GROUPS = "perceptionGroups";
+
+window.PR_FLAG_LIGHT_OWN = "lightOwn";
+
+window.PR_FLAG_LIGHT_GROUPS = "lightGroups";
 
 window.PR_GM_DIM_ALPHA = 0.5;
 
@@ -21,6 +27,12 @@ window.PR_PERCEPTION_GROUPS = [
 window.prUnsetKey = function(parent, key) {
   const Deletion = foundry.data?.operators?.ForcedDeletion;
   return Deletion ? { [`${parent}.${key}`]: new Deletion() } : { [`${parent}.-=${key}`]: null };
+};
+
+// v14 opens new popups with unknown window ids
+window.prDialogWindow = function(element) {
+  const windowId = element?.ownerDocument?.defaultView?.id;
+  return foundry.applications.detached?.windows?.has(windowId) ? { renderOptions: { window: { windowId } } } : {};
 };
 
 window.prStatusIdForGroup = function(groupId) {
@@ -43,6 +55,55 @@ window.prGetDefaultPlayerToken = function() {
 
   return placeables.find(t => t.actor?.isOwner) ?? null;
 };
+
+const PR_SAVE_GRACE = 30000;
+let _prSaveStalled = false;
+
+// queue saves because Foundry skips updates matching stored data
+function prSaveQueue(idle) {
+  let last = Promise.resolve(), waiting = 0;
+  const out = [];
+
+  function send(save) {
+    const mine = { save, landed: false, late: false };
+    out.push(mine);
+    mine.done = Promise.resolve().then(save).then(() => {
+      _prSaveStalled = false;
+      if (!mine.late) return;
+      for (const newer of out.slice(out.indexOf(mine) + 1)) {
+        queue(newer.save).catch(err => console.error("[perceived-reality] saving again after a slow save failed:", err));
+      }
+    }).finally(() => {
+      mine.landed = true;
+      while (out[0]?.landed) out.shift();
+      if (!out.length && !waiting) idle?.();
+    });
+    mine.done.catch(() => {});
+    return mine;
+  }
+
+  function queue(save) {
+    waiting++;
+    const turn = last.then(() => {
+      waiting--;
+      const mine = send(save);
+      let timer;
+      const grace = new Promise(resolve => {
+        timer = setTimeout(() => {
+          mine.late = true;
+          if (!_prSaveStalled) ui.notifications.warn(game.i18n.localize("perceived-reality.Notify.StillSaving"));
+          _prSaveStalled = true;
+          resolve();
+        }, PR_SAVE_GRACE);
+      });
+      return Promise.race([mine.done, grace]).finally(() => clearTimeout(timer));
+    });
+    last = turn.catch(() => {});
+    return turn;
+  }
+
+  return queue;
+}
 
 // Stronger GM preview mismatch indicator
 // one pass per frame, controlToken still runs immediately

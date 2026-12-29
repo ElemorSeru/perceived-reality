@@ -2,7 +2,7 @@
   "id": "perceived-reality",
   "title": "GM Tools: Perceived Reality",
   "description": "Assign tokens, tiles, doors, and lights to perception groups. Only players whose tokens share a matching group can see them, enabling hallucinations, illusions, and other subjective realities without breaking the shared canvas.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "compatibility": {
     "minimum": "12.328",
     "verified": "14"
@@ -19,17 +19,22 @@
     "scripts/settings.js",
     "scripts/actor-picker.js",
     "scripts/status-effects.js",
+    "scripts/grant-guard.js",
     "scripts/detection-mode.js",
     "scripts/tile-visibility.js",
     "scripts/light-visibility.js",
     "scripts/wall-visibility.js",
     "scripts/token-visibility.js",
     "scripts/token-config-hook.js",
+    "scripts/region-groups.js",
+    "scripts/region-config.js",
+    "scripts/region-view.js",
     "scripts/token-hud-button.js",
     "scripts/moment-data.js",
     "scripts/moment-plans.js",
     "scripts/moment-shelter.js",
     "scripts/token-disguise.js",
+    "scripts/combat-visibility.js",
     "scripts/moment-ground.js",
     "scripts/moment-fx.js",
     "scripts/moment-overlay.js",
@@ -44,7 +49,8 @@
   "styles": [
     "styles/perceived-reality.css",
     "styles/moment.css",
-    "styles/update-checker.css"
+    "styles/update-checker.css",
+    "styles/window-states.css"
   ],
   "esmodules": [],
   "languages": [

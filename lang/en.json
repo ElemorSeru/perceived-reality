@@ -27,11 +27,15 @@
       },
       "GmSeeAll": {
         "Name": "GM Sees All Groups",
-        "Hint": "When enabled, the GM always sees tokens, tiles, and lights from every perception group at full visibility, regardless of their selected token. When disabled, selecting a token previews that token's perspective: anything outside its perception groups (or otherwise hidden) is dimmed rather than hidden, so the GM can still see and select it. With no token selected, everything returns to normal."
+        "Hint": "When enabled, the GM always sees tokens, tiles, and lights from every perception group at full visibility, regardless of their selected token. When disabled, selecting a token previews that token's perspective: anything outside its perception groups (or otherwise hidden) is dimmed rather than hidden, so the GM can still see and select it. With no token selected, everything returns to normal. Only affects you."
       },
       "GmSeeAllDisguises": {
         "Name": "GM Sees True Appearances",
-        "Hint": "When enabled, the GM always sees every token's real appearance and ignores disguises entirely, regardless of selection. When disabled, selecting a token previews disguises from that token's own perspective: the selected token always shows as itself, and anything it perceives as disguised is shown disguised. With no token selected, the GM sees the default disguised view."
+        "Hint": "When enabled, the GM always sees every token's real appearance and ignores disguises entirely, regardless of selection. When disabled, selecting a token previews disguises from that token's own perspective: the selected token always shows as itself, and anything it perceives as disguised is shown disguised. With no token selected, the GM sees the default disguised view. Only affects you."
+      },
+      "PlayersGrantGroups": {
+        "Name": "Players Can Grant Groups",
+        "Hint": "Lets players give their own characters a group from the token HUD or a macro. When off, players only get groups from items, spells, regions or the GM."
       },
       "EffectDetail": {
         "Name": "Effect Detail",
@@ -53,7 +57,11 @@
       "SectionLabel": "Perceived Reality: Who Can See This Token",
       "SectionHint": "Hide this token from everyone except viewers in the checked groups, or with the matching status effect active. What this token itself can see is set with the eye icon on the token HUD.",
       "ColumnGroup": "Group",
-      "ColumnEnabled": "Enabled"
+      "ColumnEnabled": "Enabled",
+      "LightSectionLabel": "Perceived Reality: Who Can See This Token's Light",
+      "LightSectionHint": "Hide this token's light from everyone except players in the checked groups. The token's owners always see it.",
+      "LightSame": "Same as token",
+      "LightSameHint": "Show and hide the light with the token, using its groups from the Vision tab. Turn off to give the light its own groups."
     },
     "TileConfig": {
       "SectionLabel": "Perceived Reality",
@@ -111,6 +119,7 @@
       "KindDoor": "Door",
       "AllSelected": "All {count} selected",
       "AllTokens": "All {count} tokens",
+      "AllTokensOne": "1 token",
       "Tokens": "Tokens",
       "Tiles": "Tiles",
       "Lights": "Lights",
@@ -130,7 +139,21 @@
       "DisguiseNone": "No disguise. Click to set one in Seen As.",
       "ChipCount": "{label}: {count} of {total}",
       "ChipEffect": "{label}, from an active effect. Click to keep it after the effect ends.",
-      "TaggedCount": "{tagged} of {total} have a group or disguise"
+      "TaggedCount": "{tagged} of {total} have a group or disguise",
+      "Regions": "Regions",
+      "KindRegion": "Region",
+      "Region": "Region",
+      "RegionShow": "Show behaviors",
+      "RegionHide": "Hide behaviors",
+      "RegionOutline": "Region outline",
+      "OpenBehavior": "Open behavior",
+      "LightShow": "Show light groups",
+      "LightHide": "Hide light groups",
+      "LightRow": "Light",
+      "LightUnlit": "This token has no light set. Its groups apply once it has one.",
+      "LightSame": "Same as token - click to give the light its own groups",
+      "LightOwn": "Own groups - click to make it the same as the token",
+      "LightChipSame": "{label}, same as the token. Click to give the light its own groups."
     },
     "Moments": {
       "BuilderTitle": "Moment Builder",
@@ -229,12 +252,15 @@
         "ActionRemove": "Remove group",
         "ActionAdd": "Add to group",
         "ActionRemoveGroup": "Remove from group",
+        "ActionSame": "Same as token",
+        "ActionOwn": "Own groups",
         "Targets": "Targets",
         "TargetType": "Target type",
         "Tokens": "Tokens",
         "Tiles": "Tiles",
         "Lights": "Lights",
         "Doors": "Doors",
+        "TokenLights": "Token lights",
         "Door": "Door",
         "SecretDoor": "Secret Door",
         "NoTargets": "Nothing of this type on the scene.",
@@ -340,8 +366,9 @@
         "MomentGone": "That moment no longer exists.",
         "Cleared": "Cleared all lingering moment effects for this scene.",
         "PerceptionCleared": "Cleared all moment-granted sight and visibility groupings for this scene.",
-        "DisguisesCleared": "Cleared all disguises for this scene.",
-        "Stopped": "Moment stopped."
+        "DisguisesCleared": "Cleared the disguises that moments set on this scene.",
+        "Stopped": "Moment stopped.",
+        "NothingToClear": "There's nothing to clear on this scene."
       },
       "ViewAsAll": "All (GM view)",
       "ViewAsHint": "Preview this session as a specific token would perceive it. Only affects your own screen.",
@@ -367,7 +394,7 @@
         "narration": "Letterboxed text shown on screen. Can say the same thing to everyone, or diverge so a chosen group reads different text than everyone else.",
         "sound": "Plays an audio file for a set duration. Can target everyone or just a chosen perception group.",
         "perception": "Grants or removes a token's ability to see a perception group's tokens, tiles, lights, and doors.",
-        "object": "Adds or removes a perception group tag on specific tokens, tiles, lights, or doors, changing who can see them.",
+        "object": "Adds or removes a perception group tag on specific tokens, tiles, lights, doors or token lights, changing who can see them.",
         "atmosphere": "A persistent color/vignette/motes preset applied to a perception group's view of the scene, until changed or cleared.",
         "fx": "A FXMaster particle or filter effect (rain, snow, fog, and more) timed to this clip. Requires the FXMaster module active in this world. Presets play for everyone; particle/filter effects can target a single perception group.",
         "disguise": "Swaps a token's appearance for one perception group only, until unset. Reuses the same appearance data as the token's own Seen As sheet section - setting one overwrites the other."
@@ -375,9 +402,9 @@
       "ClearEffects": "Clear Effects",
       "ClearEffectsHint": "Clears any transition, narration, atmosphere, and effect overlays showing on this scene for everyone, and ends a running moment.",
       "ClearPerception": "Clear Perception",
-      "ClearPerceptionHint": "Immediately removes every sight grant and visibility grouping created by moments for all tokens, tiles, lights, and doors on this scene.",
+      "ClearPerceptionHint": "Removes every sight grant and visibility grouping that moments added to tokens, tiles, lights and doors on this scene. Token lights a moment changed go back to how they were. Ones set by hand stay.",
       "ClearDisguises": "Clear Disguises",
-      "ClearDisguisesHint": "Immediately removes every disguise set on tokens in this scene, restoring their true appearance for everyone.",
+      "ClearDisguisesHint": "Removes the disguises that moments set on tokens in this scene. Ones set by hand stay, and one a moment changed goes back to how it was.",
       "ZoomTick": "{n}s",
       "ZoomTickHint": "Ruler interval",
       "Help": {
@@ -401,9 +428,9 @@
         "Loop": "Repeat until the clip ends instead of playing once.",
         "PerceptionAction": "Grant adds the group to the targets, remove takes it away.",
         "PerceptionGroup": "The group being added or removed.",
-        "TargetType": "Whether the targets are tokens or doors.",
+        "TargetType": "Whether the targets are tokens, tiles, lights, doors or token lights. Token lights are the lights tokens give off.",
         "PerceptionTargets": "The tokens being changed, not the tokens doing the seeing.",
-        "GroupingAction": "Add puts the targets in the group, remove takes them out.",
+        "GroupingAction": "Add puts the targets in the group, remove takes them out. On a token light that's on Same as token, either one gives the light its own groups, starting from the token's. Same as token and Own groups switch which groups the light uses.",
         "GroupingGroup": "The group being added to or removed from.",
         "GroupingTargets": "What is being tagged. Grouping sets who can see a thing, perception sets what a token can see.",
         "AtmosphereGroup": "Who the atmosphere applies to. Everyone else sees the scene unchanged.",
@@ -463,19 +490,30 @@
       "GroupEmpty": "No moments yet",
       "GroupAwayHint": "Made for {scene}. Playing it uses the scene you're viewing, {viewing}.",
       "MissingTargets": "{count} targets not on this scene",
-      "MissingTargetsHint": "Some steps point at tokens, tiles, lights or doors that aren't on the scene you're viewing. Those steps are skipped when the moment plays here.",
+      "MissingTargetsOne": "1 target not on this scene",
+      "MissingTargetsHint": "Some steps point at tokens, tiles, lights or doors that aren't on the scene you're viewing. When the moment plays here, it skips those and does the rest.",
+      "CalmEffects": "Calm effects",
+      "CalmEffectsHint": "You see calmer effects because Photosensitivity Mode or your system's reduce motion setting is on. Players without it see them in full.",
       "PlayMissingTitle": "Play on this scene?",
-      "PlayMissingContent": "{count} step targets aren't on {scene}, so those steps will be skipped.",
+      "PlayMissingContent": "{count} step targets aren't on {scene}, so they'll be skipped.",
+      "PlayMissingContentOne": "1 step target isn't on {scene}, so it'll be skipped.",
       "PlayAnyway": "Play anyway",
       "PlayCancel": "Cancel",
       "SwitchTitle": "Unsaved changes",
       "SwitchContent": "Save your changes to the moments for {group} before switching?",
+      "CloseContent": "Save your changes to the moments for {group} before closing?",
       "SwitchSave": "Save",
       "SwitchDiscard": "Discard",
-      "TargetsElsewhere": "{count} selected on another scene"
+      "TargetsElsewhere": "{count} selected on another scene",
+      "ClearLeftPerceptionTitle": "Clear every group?",
+      "ClearLeftPerceptionContent": "This scene still has groups ({count}), set by hand or by a moment from version 1.2 or earlier. Clear them all?",
+      "ClearLeftDisguisesTitle": "Clear every disguise?",
+      "ClearLeftDisguisesContent": "This scene still has disguises ({count}), set by hand or by a moment from version 1.2 or earlier. Clear them all?",
+      "ClearLeftAll": "Clear all",
+      "ClearLeftKeep": "Keep them"
     },
     "UpdateCheck": {
-      "Title": "Release Notes",
+      "Title": "Perceived Reality Updates",
       "Tooltip": "Update available: {version}",
       "ViewHistory": "View full history on GitHub",
       "NoNotes": "No release notes provided for this version.",
@@ -486,15 +524,48 @@
       "SectionHint": "Each row below fools one perception group with a fake appearance instead of the truth. This is the opposite of the Perception checklist above: there, matching a group reveals the token; here, matching a group hides the truth and shows the disguise instead. Everyone outside the chosen group still sees this token as it really is.",
       "GroupSet": "Disguised",
       "GroupNotSet": "Not set",
+      "GroupOff": "Off",
       "ToggleLabel": "Enable or disable this group's disguise",
+      "Enabled": "Enabled",
       "Appearance": "Appearance",
       "SearchPlaceholder": "Search actors and compendiums...",
       "WorldActors": "World Actors",
       "NoResults": "No matches",
+      "ShowMore": "Show {count} more",
+      "Searching": "Searching compendiums",
       "Clear": "Clear",
       "HideNameplate": "Hide nameplate on hover / selection for this group",
       "HideNameplateHint": "Off by default - allies usually still see a name on hover, just the disguised one.",
       "ShowAsDisposition": "Show as disposition"
+    },
+    "RegionBehaviorConfig": {
+      "SectionLabel": "Perceived Reality",
+      "SectionHint": "Only tokens in a checked group trigger this behavior. With nothing checked, every token does.",
+      "SectionHintView": "Only changes the screen of players whose tokens are in a checked group. With nothing checked, it changes everyone's.",
+      "SectionHintTerrain": "Only slows tokens in a checked group. With nothing checked, it slows every token.",
+      "NoGroupsHint": "Groups don't apply to this behavior. It works the same for every token.",
+      "OverlapEveryone": "Every token also runs {name}.",
+      "OverlapGroups": "Tokens in {groups} also run {name}.",
+      "OverlapBoth": "Tokens in {mine} that are also in {theirs} run {name} too.",
+      "GroupShort": "Group {letter}",
+      "Or": "or"
+    },
+    "RegionConfig": {
+      "SectionLabel": "Perceived Reality",
+      "SectionHint": "Choose which groups each behavior responds to. A behavior with no groups works as normal for every token.",
+      "ColumnBehavior": "Behavior",
+      "Everyone": "Everyone",
+      "NoGroups": "Groups don't apply",
+      "SameForEveryone": "Works the same for everyone",
+      "SubToken": "Runs for tokens in",
+      "SubView": "Changes the screen of players in",
+      "SubTerrain": "Slows tokens in",
+      "ViewTooltip": "Changes what these players see",
+      "Outline": "Region outline",
+      "SubOutline": "Shown to players in"
+    },
+    "Notify": {
+      "StillSaving": "Still saving. Check your connection."
     }
   }
 }

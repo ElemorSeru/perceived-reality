@@ -1,62 +1,101 @@
-.header-control.pr-update-badge {
-  color: #f2c14e;
+.application.pr-perception-window .window-header .pr-update-badge,
+.application.pr-moment-builder .window-header .pr-update-badge,
+.application.pr-moment-catalog .window-header .pr-update-badge,
+.application.pr-mb-dialog .window-header .pr-update-badge {
+  color: var(--pr-cx-gold-hi);
 }
 
-.header-control.pr-update-badge::before {
-  filter: drop-shadow(0 0 3px rgba(242, 193, 78, 0.65));
+.application.pr-perception-window .window-header .pr-update-badge:hover,
+.application.pr-moment-builder .window-header .pr-update-badge:hover,
+.application.pr-moment-catalog .window-header .pr-update-badge:hover,
+.application.pr-mb-dialog .window-header .pr-update-badge:hover {
+  color: var(--pr-cx-strong);
 }
 
-.header-control.pr-update-badge:hover {
-  color: #ffd772;
+.application.pr-mb-dialog.pr-update-dialog .window-content {
+  padding: 14px 16px;
 }
 
-.pr-update-dialog .pr-update-changelog {
-  font-size: 13px;
-  color: var(--pr-mb-text, #ddd);
+.application.pr-mb-dialog.pr-update-dialog .dialog-form,
+.application.pr-mb-dialog.pr-update-dialog .dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.application.pr-mb-dialog.pr-update-dialog .dialog-content {
   overflow-y: auto;
-  max-height: 60vh;
-  padding-right: 4px;
 }
 
-.pr-update-release {
-  padding-bottom: 14px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid var(--pr-mb-border, #3a3a3a);
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog {
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--pr-cx-text);
 }
 
-.pr-update-release:last-of-type { border-bottom: none; margin-bottom: 0; padding-bottom: 0; }
+.application.pr-mb-dialog.pr-update-dialog .pr-update-release {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--pr-cx-border);
+}
 
-.pr-update-release-head {
+.application.pr-mb-dialog.pr-update-dialog .pr-update-release-head {
   display: flex;
   align-items: baseline;
   gap: 8px;
   margin-bottom: 4px;
 }
 
-.pr-update-version { font-size: 14px; font-weight: 700; color: #eee; }
-.pr-update-date { font-size: 11px; color: var(--pr-mb-muted, #999); }
+.application.pr-mb-dialog.pr-update-dialog .pr-update-version {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--pr-cx-strong);
+}
 
-.pr-update-changelog h4 {
+.application.pr-mb-dialog.pr-update-dialog .pr-update-date {
   font-size: 11px;
+  color: var(--pr-cx-muted);
+}
+
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog h4 {
+  margin: 6px 0 3px;
+  border: none;
+  font-family: var(--pr-cx-heading);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--pr-mb-info, #2f92fd);
-  margin: 8px 0 4px;
+  text-shadow: none;
+  color: var(--pr-cx-gold-hi);
 }
 
-.pr-update-changelog ul { margin: 0 0 6px; padding-left: 18px; }
-.pr-update-changelog li { margin-bottom: 3px; line-height: 1.45; }
-.pr-update-changelog p { margin: 0 0 6px; line-height: 1.45; }
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog p,
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog li {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 3px;
+}
 
-.pr-update-foot {
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.application.pr-mb-dialog.pr-update-dialog .pr-update-foot {
   margin-top: 4px;
-  text-align: right;
-}
-
-.pr-update-foot a {
   font-size: 11px;
-  color: var(--pr-mb-info, #2f92fd);
-  text-decoration: none;
+  text-align: left;
+  color: var(--pr-cx-muted);
 }
 
-.pr-update-foot a:hover { text-decoration: underline; }
+.application.pr-mb-dialog.pr-update-dialog .pr-update-foot a[href],
+.application.pr-mb-dialog.pr-update-dialog .pr-update-changelog a[href] {
+  font-size: inherit;
+  color: var(--pr-cx-gold-hi);
+  text-decoration: underline;
+}
+
+.application.pr-mb-dialog.pr-update-dialog .form-footer {
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--pr-cx-gold);
+}

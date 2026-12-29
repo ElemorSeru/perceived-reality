@@ -26,7 +26,9 @@ function _prUpdateMarkdownToHtml(md) {
   let inList = false;
   for (const raw of lines) {
     const trimmed = raw.trim();
-    const escaped = _prUpdateEscapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const escaped = _prUpdateEscapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/`([^`]+)`/g, "$1");
     if (/^#{1,3}\s+/.test(trimmed)) {
       if (inList) { html += "</ul>"; inList = false; }
       html += `<h4>${escaped.replace(/^#{1,3}\s+/, "")}</h4>`;
@@ -67,7 +69,7 @@ async function _prCheckForUpdate() {
     releases = await _prUpdateFetchReleases();
   } catch (err) {
     console.warn("[perceived-reality] update check failed:", err);
-    return cached?.result ?? null;
+    return (cached?.installedVersion === installed) ? (cached.result ?? null) : null;
   }
 
   const newer = [];
@@ -104,7 +106,7 @@ function _prUpdateBuildChangelogContent(info) {
   return html;
 }
 
-async function _prOpenChangelogPanel(info) {
+async function _prOpenChangelogPanel(info, beside = null) {
   if (!info) return;
   const DialogClass = _prUpdateResolveDialogClass();
   if (!DialogClass) {
@@ -119,7 +121,8 @@ async function _prOpenChangelogPanel(info) {
     buttons: [
       { action: "close", label: game.i18n.localize("perceived-reality.UpdateCheck.Close"), default: true, callback: () => true }
     ],
-    rejectClose: false
+    rejectClose: false,
+    ...prDialogWindow(beside)
   });
 }
 
@@ -139,7 +142,7 @@ function _prInjectUpdateBadge(app, element) {
   btn.dataset.tooltip = game.i18n.format("perceived-reality.UpdateCheck.Tooltip", { version: PR_updateInfo.latest });
   btn.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    _prOpenChangelogPanel(PR_updateInfo);
+    _prOpenChangelogPanel(PR_updateInfo, btn);
   });
   closeBtn.insertAdjacentElement("beforebegin", btn);
 }

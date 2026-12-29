@@ -26,8 +26,8 @@ Hooks.once("init", function() {
   class PRMomentCatalog extends HbsMixin(AppV2) {
     static DEFAULT_OPTIONS = {
       id: "pr-moment-catalog",
-      classes: ["pr-moment-catalog"],
-      window: { title: "perceived-reality.Moments.CatalogTitle", resizable: true },
+      classes: ["pr-moment-catalog", "themed", "theme-dark"],
+      window: { title: "perceived-reality.Moments.CatalogTitle", icon: PR_MODULE_ICON, resizable: true },
       position: { width: 780, height: 560 }
     };
 
@@ -38,8 +38,28 @@ Hooks.once("init", function() {
     async _prepareContext() { return {}; }
 
     _onRender() {
+      PRMomentCatalog.current = this;
       this._root = this.element.querySelector(".pr-mc-root");
+      if (this._root && !this._root.dataset.prScroll) {
+        this._root.dataset.prScroll = "1";
+        this._root.addEventListener("scroll", () => { this._scrollTop = this._root.scrollTop; });
+      }
       this._build();
+    }
+
+    _onDetach(from, to) {
+      super._onDetach?.(from, to);
+      if (this._root) this._root.scrollTop = this._scrollTop ?? 0;
+    }
+
+    _onAttach(from, to) {
+      super._onAttach?.(from, to);
+      if (this._root) this._root.scrollTop = this._scrollTop ?? 0;
+    }
+
+    async _onClose(options) {
+      if (PRMomentCatalog.current === this) PRMomentCatalog.current = null;
+      return super._onClose(options);
     }
 
     _build() {
@@ -147,13 +167,14 @@ Hooks.once("init", function() {
       menu.appendChild(delBtn);
       anchor.appendChild(menu);
 
+      const page = anchor.ownerDocument;
       const onOutside = (e) => {
         if (!menu.contains(e.target)) {
           menu.remove();
-          document.removeEventListener("pointerdown", onOutside, true);
+          page.removeEventListener("pointerdown", onOutside, true);
         }
       };
-      setTimeout(() => document.addEventListener("pointerdown", onOutside, true), 0);
+      setTimeout(() => page.addEventListener("pointerdown", onOutside, true), 0);
     }
 
     async _runMoment(moment) {
@@ -167,12 +188,13 @@ Hooks.once("init", function() {
         const play = await resolveDialogClass().wait({
           classes: ["pr-mb-dialog"],
           window: { title: loc("PlayMissingTitle") },
-          content: `<p>${game.i18n.format("perceived-reality.Moments.PlayMissingContent", { count: missing, scene: prEscapeHtml(scene.name) })}</p>`,
+          content: `<p>${game.i18n.format(`perceived-reality.Moments.${missing === 1 ? "PlayMissingContentOne" : "PlayMissingContent"}`, { count: missing, scene: prEscapeHtml(scene.name) })}</p>`,
           buttons: [
             { action: "play", label: loc("PlayAnyway"), icon: "fa-solid fa-play", default: true, callback: () => true },
             { action: "cancel", label: loc("PlayCancel"), icon: "fa-solid fa-xmark", callback: () => false }
           ],
-          rejectClose: false
+          rejectClose: false,
+          ...prDialogWindow(this.element)
         });
         if (!play) return;
       }
@@ -189,7 +211,8 @@ Hooks.once("init", function() {
           { action: "delete", label: loc("CatalogDelete"), icon: "fa-solid fa-trash", callback: () => true },
           { action: "cancel", label: loc("CatalogDeleteCancel"), icon: "fa-solid fa-xmark", default: true, callback: () => false }
         ],
-        rejectClose: false
+        rejectClose: false,
+        ...prDialogWindow(this.element)
       });
       if (!confirmed) return;
       await prDeleteMoment(moment.id);
@@ -200,8 +223,23 @@ Hooks.once("init", function() {
   window.PRMomentCatalogClass = PRMomentCatalog;
 });
 
-window.prOpenMomentCatalog = function() {
+// the library's first save fires createSetting instead of updateSetting
+for (const hook of ["createSetting", "updateSetting"]) {
+  Hooks.on(hook, function(setting) {
+    if (setting?.key !== `${PR_MODULE_ID}.momentLibrary`) return;
+    const open = window.PRMomentCatalogClass?.current;
+    if (open?.rendered) open._build();
+  });
+}
+
+window.prOpenMomentCatalog = function(beside) {
   if (!game.user.isGM) return;
   if (!window.PRMomentCatalogClass) return;
-  new PRMomentCatalogClass().render(true);
+  const open = PRMomentCatalogClass.current;
+  if (open?.rendered) {
+    open.bringToFront();
+    open.element?.ownerDocument?.defaultView?.focus();
+    return;
+  }
+  new PRMomentCatalogClass().render({ force: true, ...prDialogWindow(beside).renderOptions });
 };

@@ -44,6 +44,9 @@ function _prTrackSegments(moment, type, evaluate) {
 let _prRunTimers = [];
 let _prRunSerial = 0;
 let _prRunFx = new Set();
+let _prFxStops = 0;
+let _prStateQueue = Promise.resolve();
+const _prAtmoEndTimers = new Map();
 
 function _prLater(fn, ms) {
   _prRunTimers.push(setTimeout(fn, ms));
@@ -53,6 +56,15 @@ function _prCancelRun() {
   for (const id of _prRunTimers) clearTimeout(id);
   _prRunTimers = [];
   _prRunSerial++;
+}
+
+const _prStateTimers = new Set();
+let _prStateSerial = 0;
+
+function _prCancelState() {
+  for (const id of _prStateTimers) clearTimeout(id);
+  _prStateTimers.clear();
+  _prStateSerial++;
 }
 
 window.prCurrentRunId = function() {
@@ -112,6 +124,29 @@ function _prPresentMoment(moment) {
   }
 }
 
+// the server clock restarts when the world does
+function _prScheduleAtmoEnds() {
+  for (const timer of _prAtmoEndTimers.values()) clearTimeout(timer);
+  _prAtmoEndTimers.clear();
+  if (game.user !== game.users?.activeGM) return;
+  for (const scene of game.scenes?.contents ?? []) {
+    for (const [group, record] of Object.entries(scene.getFlag(PR_MODULE_ID, PR_ATMO_FLAG) ?? {})) {
+      const endsAt = Number(record?.endsAt);
+      if (!endsAt) continue;
+      const wait = Math.min(Math.max(0, endsAt - Date.now()), 2147483647);
+      _prAtmoEndTimers.set(`${scene.id}.${group}`, setTimeout(() => _prEndAtmosphere(scene.id, group, endsAt), wait));
+    }
+  }
+}
+
+async function _prEndAtmosphere(sceneId, group, endsAt) {
+  const scene = game.scenes.get(sceneId);
+  if (!scene || game.user !== game.users?.activeGM) return;
+  if (Number(scene.getFlag(PR_MODULE_ID, PR_ATMO_FLAG)?.[group]?.endsAt) !== endsAt) return;
+  if (Date.now() < endsAt) return _prScheduleAtmoEnds();
+  await _prClearAtmosphereGroup(scene, group);
+}
+
 async function _prClearAtmosphereGroup(scene, group) {
   await scene.update(prUnsetKey(`flags.${PR_MODULE_ID}.${PR_ATMO_FLAG}`, group));
   if (scene.id === canvas?.scene?.id) prApplyAtmosphereFromScene();
@@ -123,6 +158,94 @@ function _prAtmoLeavesBehind(was, now) {
     || (was[k] && typeof was[k] === "object" && now[k] && typeof now[k] === "object" && _prAtmoLeavesBehind(was[k], now[k])));
 }
 
+const PR_MOMENT_GROUPS = "momentGroups";
+function _prMomentGroupFlags() {
+  return ["viewerGroups", PR_FLAG_PERCEPTION_GROUPS];
+}
+
+function _prMomentRecord(doc) {
+  const stored = doc.getFlag(PR_MODULE_ID, PR_MOMENT_GROUPS) ?? {};
+  const record = Object.fromEntries(_prMomentGroupFlags().map(flag => [flag, new Set(stored[flag] ?? [])]));
+  record.disguises = new Map((stored.disguises ?? []).map(entry => [entry.group, entry.was ?? null]));
+  record.light = stored.light ? { own: typeof stored.light.own === "boolean" ? stored.light.own : null, groups: Array.isArray(stored.light.groups) ? stored.light.groups : null } : null;
+  return record;
+}
+
+function _prMomentRecordChange(doc, record) {
+  const scope = `flags.${PR_MODULE_ID}`;
+  if (_prMomentGroupFlags().every(flag => !record[flag].size) && !record.disguises.size && !record.light) {
+    return doc.getFlag(PR_MODULE_ID, PR_MOMENT_GROUPS) ? prUnsetKey(scope, PR_MOMENT_GROUPS) : {};
+  }
+  const data = Object.fromEntries(_prMomentGroupFlags().map(flag => [flag, Array.from(record[flag])]));
+  data.disguises = [...record.disguises].map(([group, was]) => ({ group, was }));
+  // flag updates merge so removed lights need explicit nulls
+  data.light = record.light ?? null;
+  return { [`${scope}.${PR_MOMENT_GROUPS}`]: data };
+}
+
+async function _prMomentSetGroup(doc, flag, group, on) {
+  const current = new Set(doc.getFlag(PR_MODULE_ID, flag) ?? []);
+  const record = _prMomentRecord(doc);
+  if (on && !current.has(group)) record[flag].add(group);
+  if (!on) record[flag].delete(group);
+  if (on) current.add(group);
+  else current.delete(group);
+  await doc.update({ [`flags.${PR_MODULE_ID}.${flag}`]: Array.from(current), ..._prMomentRecordChange(doc, record) }, { prMoment: true });
+}
+
+function _prMomentHandChange(doc, changes, options) {
+  if (options?.prMoment || options?.prKeptFlags || !doc.getFlag(PR_MODULE_ID, PR_MOMENT_GROUPS)) return;
+  const ours = changes?.flags?.[PR_MODULE_ID];
+  if (!ours) return;
+  const trusted = prGuardTrusts(game.user?.id);
+  const record = _prMomentRecord(doc);
+  let dropped = false;
+  for (const flag of _prMomentGroupFlags()) {
+    if (!trusted && flag === "viewerGroups") continue;
+    let next;
+    if (Array.isArray(ours[flag])) next = new Set(ours[flag]);
+    // v12 and v13 delete with -=key, v14 uses ForcedDeletion
+    else if ((`-=${flag}` in ours) || (flag in ours)) next = new Set();
+    else continue;
+    const had = new Set(doc.getFlag(PR_MODULE_ID, flag) ?? []);
+    for (const group of [...record[flag]]) {
+      if (had.has(group) === next.has(group)) continue;
+      record[flag].delete(group);
+      dropped = true;
+    }
+  }
+  if (record.light && [PR_FLAG_LIGHT_OWN, PR_FLAG_LIGHT_GROUPS].some(flag => (flag in ours) || (`-=${flag}` in ours))) {
+    record.light = null;
+    dropped = true;
+  }
+  const looks = ours[PR_FLAG_DISGUISES];
+  const allLooks = (`-=${PR_FLAG_DISGUISES}` in ours) || ((PR_FLAG_DISGUISES in ours) && (!looks || looks.constructor !== Object));
+  for (const group of [...record.disguises.keys()]) {
+    if (!allLooks && !(looks && ((group in looks) || (`-=${group}` in looks)))) continue;
+    record.disguises.delete(group);
+    dropped = true;
+  }
+  if (!dropped) return;
+  // keys arrive dotted even though changes is already expanded
+  const prefix = `flags.${PR_MODULE_ID}.`;
+  for (const [path, value] of Object.entries(_prMomentRecordChange(doc, record))) ours[path.slice(prefix.length)] = value;
+}
+
+for (const type of ["Token", "Tile", "AmbientLight", "Wall"]) Hooks.on(`preUpdate${type}`, _prMomentHandChange);
+
+async function _prMomentSetLight(tokenDoc, action, group) {
+  if (!["add", "remove", "same", "own"].includes(action)) return;
+  const state = prTokenLightState(tokenDoc);
+  const next = prNextTokenLight(state, { type: action, group });
+  const record = _prMomentRecord(tokenDoc);
+  const stored = tokenDoc.getFlag(PR_MODULE_ID, PR_FLAG_LIGHT_OWN);
+  record.light ??= { own: typeof stored === "boolean" ? stored : null, groups: state.saved };
+  const scope = `flags.${PR_MODULE_ID}`;
+  const data = { [`${scope}.${PR_FLAG_LIGHT_OWN}`]: next.own };
+  if (Array.isArray(next.groups)) data[`${scope}.${PR_FLAG_LIGHT_GROUPS}`] = next.groups;
+  await tokenDoc.update({ ...data, ..._prMomentRecordChange(tokenDoc, record) }, { prMoment: true });
+}
+
 async function _prExecuteStateClip(clip, scene) {
   const cfg = clip.config ?? {};
   try {
@@ -130,11 +253,13 @@ async function _prExecuteStateClip(clip, scene) {
       for (const tokenId of cfg.tokenIds ?? []) {
         const tokenDoc = scene.tokens.get(tokenId);
         if (!tokenDoc) continue;
-        const current = new Set(tokenDoc.getFlag(PR_MODULE_ID, "viewerGroups") ?? []);
-        if (cfg.action === "grant") current.add(cfg.group);
-        else current.delete(cfg.group);
-        await tokenDoc.setFlag(PR_MODULE_ID, "viewerGroups", Array.from(current));
+        await _prMomentSetGroup(tokenDoc, "viewerGroups", cfg.group, cfg.action === "grant");
         await prReconcileDetectionModes(tokenDoc);
+      }
+    } else if (clip.type === "object" && cfg.targetType === "tokenLight") {
+      for (const id of cfg.ids ?? []) {
+        const tokenDoc = scene.tokens.get(id);
+        if (tokenDoc) await _prMomentSetLight(tokenDoc, cfg.action, cfg.group);
       }
     } else if (clip.type === "object") {
       const collections = { token: scene.tokens, tile: scene.tiles, light: scene.lights, wall: scene.walls };
@@ -143,10 +268,7 @@ async function _prExecuteStateClip(clip, scene) {
       for (const id of cfg.ids ?? []) {
         const doc = collection.get(id);
         if (!doc) continue;
-        const current = new Set(doc.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS) ?? []);
-        if (cfg.action === "add") current.add(cfg.group);
-        else current.delete(cfg.group);
-        await doc.update({ [`flags.${PR_MODULE_ID}.${PR_FLAG_PERCEPTION_GROUPS}`]: Array.from(current) });
+        await _prMomentSetGroup(doc, PR_FLAG_PERCEPTION_GROUPS, cfg.group, cfg.action === "add");
       }
     } else if (clip.type === "atmosphere") {
       if (cfg.preset === "none") {
@@ -157,6 +279,7 @@ async function _prExecuteStateClip(clip, scene) {
           v: 2, preset: atmo.preset, mood: atmo.mood,
           bg: atmo.bg, fg: atmo.fg, pt: atmo.pt, glow: atmo.glow, ptGlow: atmo.ptGlow
         });
+        if (cfg.autoEnd > 0) record.endsAt = Date.now() + cfg.autoEnd * 1000;
         // setFlag merges so replace it if old fields would staY
         const stored = scene.getFlag(PR_MODULE_ID, PR_ATMO_FLAG)?.[cfg.group];
         if (stored !== undefined && _prAtmoLeavesBehind(stored, record)) {
@@ -167,10 +290,7 @@ async function _prExecuteStateClip(clip, scene) {
         await scene.setFlag(PR_MODULE_ID, PR_ATMO_FLAG, byGroup);
       }
       if (scene.id === canvas?.scene?.id) prApplyAtmosphereFromScene();
-      // separate timer so it still clears after the run ends
-      if (cfg.preset !== "none" && cfg.autoEnd > 0) {
-        setTimeout(() => _prClearAtmosphereGroup(scene, cfg.group), cfg.autoEnd * 1000);
-      }
+      _prScheduleAtmoEnds();
     } else if (clip.type === "disguise") {
       const targetDocs = (cfg.action === "unset" && cfg.allTokens)
         ? (scene.tokens?.contents ?? [])
@@ -182,11 +302,13 @@ async function _prExecuteStateClip(clip, scene) {
             enabled: true, img: cfg.img, name: cfg.name,
             hideNameplate: !!cfg.hideNameplate, disposition: cfg.disposition || ""
           });
-          await tokenDoc.update({ [`flags.${PR_MODULE_ID}.${PR_FLAG_DISGUISES}.${cfg.group}`]: next });
+          const record = _prMomentRecord(tokenDoc);
+          if (!record.disguises.has(cfg.group)) record.disguises.set(cfg.group, existing[cfg.group] ? foundry.utils.deepClone(existing[cfg.group]) : null);
+          await tokenDoc.update({ [`flags.${PR_MODULE_ID}.${PR_FLAG_DISGUISES}.${cfg.group}`]: next, ..._prMomentRecordChange(tokenDoc, record) }, { prMoment: true });
         } else {
           const current = existing[cfg.group];
           if (current) {
-            await tokenDoc.update({ [`flags.${PR_MODULE_ID}.${PR_FLAG_DISGUISES}.${cfg.group}.enabled`]: false });
+            await tokenDoc.update({ [`flags.${PR_MODULE_ID}.${PR_FLAG_DISGUISES}.${cfg.group}.enabled`]: false }, { prMoment: true });
           }
         }
       }
@@ -222,8 +344,13 @@ window.prRunMoment = function(moment, scene) {
         continue;
       }
       _prLater(async () => {
+        const stops = _prFxStops;
         const record = await prFxPlayGlobal(clip, scene);
         if (!record) return;
+        if (stops !== _prFxStops) {
+          prFxStopGlobal(record);
+          return;
+        }
         _prRunFx.add(record);
         // separate timer so it ends even if replaced
         setTimeout(() => _prEndRunFx(record), Math.max(0.5, clip.dur ?? 0) * 1000);
@@ -231,7 +358,14 @@ window.prRunMoment = function(moment, scene) {
       continue;
     }
     if (PR_CLIP_ROW[clip.type] !== "state") continue;
-    _prLater(() => _prExecuteStateClip(clip, scene), (clip.start ?? 0) * 1000);
+    const stateId = _prStateSerial;
+    const timer = setTimeout(() => {
+      _prStateTimers.delete(timer);
+      _prStateQueue = _prStateQueue.then(() => {
+        if (stateId === _prStateSerial) return _prExecuteStateClip(clip, scene);
+      });
+    }, (clip.start ?? 0) * 1000);
+    _prStateTimers.add(timer);
   }
 };
 
@@ -248,7 +382,7 @@ window.prRunMomentByName = function(nameOrId, scene) {
 };
 
 async function _prMigrateSceneMoments() {
-  if (!game.user.isGM) return;
+  if (game.user !== game.users.activeGM) return;
   if (game.settings.get(PR_MODULE_ID, "momentLibraryMigrated")) return;
 
   const all = prGetAllMoments();
@@ -310,8 +444,48 @@ async function _prMigrateAtmospheres() {
   }
 }
 
+function _prSoundLength(path) {
+  return new Promise(resolve => {
+    const audio = new Audio();
+    const done = length => { clearTimeout(timer); audio.removeAttribute("src"); resolve(length); };
+    const timer = setTimeout(() => done(null), 30000);
+    audio.preload = "metadata";
+    audio.addEventListener("loadedmetadata", () => done(Number.isFinite(audio.duration) ? audio.duration : 0));
+    audio.addEventListener("error", () => done(0));
+    audio.src = path;
+  });
+}
+
+// through 1.2, unlooped sounds always played to the end
+async function _prMigrateSoundClips() {
+  if (game.user !== game.users.activeGM) return;
+  const done = game.settings.get(PR_MODULE_ID, "soundClipLengths");
+  const waiting = game.settings.get(PR_MODULE_ID, "soundClipsWaiting");
+  if (done && !waiting.length) return;
+  const unlooped = moments => moments.flatMap(m => m.clips ?? [])
+    .filter(c => c.type === "sound" && c.config?.path && !c.config.loop && (!done || waiting.includes(c.id)));
+
+  const lengths = new Map();
+  for (const path of new Set(unlooped(prGetAllMoments()).map(c => c.config.path))) lengths.set(path, await _prSoundLength(path));
+
+  const all = prGetAllMoments();
+  const left = [];
+  let clips = 0;
+  for (const clip of unlooped(all)) {
+    if (lengths.get(clip.config.path) === null) { left.push(clip.id); continue; }
+    const length = Math.ceil((lengths.get(clip.config.path) ?? 0) * 10) / 10;
+    if (length <= (clip.dur ?? 0)) continue;
+    clip.dur = length;
+    clips++;
+  }
+  if (clips) await prSaveAllMoments(all);
+  if (left.length || waiting.length) await game.settings.set(PR_MODULE_ID, "soundClipsWaiting", left);
+  if (!done) await game.settings.set(PR_MODULE_ID, "soundClipLengths", true);
+  if (clips) console.log("[perceived-reality] " + clips + " sound clip(s) are now as long as their file, so they still play to the end.");
+}
+
 Hooks.on("deleteScene", async function(scene) {
-  if (!game.user.isGM) return;
+  if (game.user !== game.users.activeGM) return;
   const all = prGetAllMoments();
   let changed = false;
   for (const m of all) {
@@ -321,31 +495,73 @@ Hooks.on("deleteScene", async function(scene) {
 });
 
 async function _prClearScenePerception(scene) {
-  if (!scene) return;
+  let cleared = 0;
+  if (!scene) return cleared;
+  const scope = `flags.${PR_MODULE_ID}`;
 
-  for (const tokenDoc of scene.tokens ?? []) {
-    if (tokenDoc.getFlag(PR_MODULE_ID, "viewerGroups")) {
-      await tokenDoc.unsetFlag(PR_MODULE_ID, "viewerGroups");
-    }
-    await prReconcileDetectionModes(tokenDoc);
-    if (tokenDoc.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS)) {
-      await tokenDoc.unsetFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
-    }
-  }
-
-  for (const collection of [scene.tiles, scene.lights, scene.walls]) {
+  for (const collection of [scene.tokens, scene.tiles, scene.lights, scene.walls]) {
     for (const doc of collection ?? []) {
-      if (doc.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS)) {
-        await doc.unsetFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
+      if (!doc.getFlag(PR_MODULE_ID, PR_MOMENT_GROUPS)) continue;
+      const record = _prMomentRecord(doc);
+      if (_prMomentGroupFlags().every(flag => !record[flag].size) && !record.light) continue;
+      const changes = {};
+      for (const flag of _prMomentGroupFlags()) {
+        const current = doc.getFlag(PR_MODULE_ID, flag);
+        if (record[flag].size && Array.isArray(current)) {
+          const kept = current.filter(group => !record[flag].has(group));
+          if (kept.length) changes[`${scope}.${flag}`] = kept;
+          else Object.assign(changes, prUnsetKey(scope, flag));
+        }
+        record[flag].clear();
       }
+      if (record.light) {
+        const { own, groups } = record.light;
+        if (own !== null) changes[`${scope}.${PR_FLAG_LIGHT_OWN}`] = own;
+        else if (doc.getFlag(PR_MODULE_ID, PR_FLAG_LIGHT_OWN) !== undefined) Object.assign(changes, prUnsetKey(scope, PR_FLAG_LIGHT_OWN));
+        if (groups) changes[`${scope}.${PR_FLAG_LIGHT_GROUPS}`] = groups;
+        else if (doc.getFlag(PR_MODULE_ID, PR_FLAG_LIGHT_GROUPS) !== undefined) Object.assign(changes, prUnsetKey(scope, PR_FLAG_LIGHT_GROUPS));
+        record.light = null;
+      }
+      Object.assign(changes, _prMomentRecordChange(doc, record));
+      await doc.update(changes, { prMoment: true });
+      if (collection === scene.tokens) await prReconcileDetectionModes(doc);
+      cleared++;
     }
   }
+  return cleared;
+}
+
+async function _prClearUnrecorded(kind, docs, unset, element) {
+  const loc = key => game.i18n.localize("perceived-reality.Moments." + key);
+  if (!docs.length) {
+    ui.notifications.info(loc("Notify.NothingToClear"));
+    return false;
+  }
+  const all = await foundry.applications.api.DialogV2.wait({
+    classes: ["pr-mb-dialog"],
+    window: { title: loc(`ClearLeft${kind}Title`) },
+    content: `<p>${game.i18n.format(`perceived-reality.Moments.ClearLeft${kind}Content`, { count: docs.length })}</p>`,
+    buttons: [
+      { action: "clear", label: loc("ClearLeftAll"), icon: "fa-solid fa-trash", callback: () => true },
+      { action: "keep", label: loc("ClearLeftKeep"), icon: "fa-solid fa-xmark", default: true, callback: () => false }
+    ],
+    rejectClose: false,
+    ...prDialogWindow(element)
+  });
+  if (all !== true) return false;
+  for (const doc of docs) {
+    await doc.update(unset(doc), { prMoment: true });
+    if (doc.documentName === "Token") await prReconcileDetectionModes(doc);
+  }
+  return true;
 }
 
 window.prStopMomentLocal = function() {
   _prCancelRun();
+  _prCancelState();
   prStopTransitionLocal();
   prClearNarrationLocal();
+  prStopMomentSoundsLocal();
   prFxStopAllLocal();
 };
 
@@ -353,6 +569,7 @@ window.prStopMoment = function() {
   if (!game.user.isGM) return;
   game.socket.emit(_PR_SOCKET, { type: "pr-stop-moment" });
   prStopMomentLocal();
+  _prFxStops++;
   for (const record of [..._prRunFx]) _prEndRunFx(record);
   ui.notifications.info(game.i18n.localize("perceived-reality.Moments.Notify.Stopped"));
 };
@@ -360,11 +577,15 @@ window.prStopMoment = function() {
 window.prClearAllMomentEffects = async function() {
   if (!game.user.isGM) return;
   const scene = canvas?.scene;
-  if (scene) await scene.unsetFlag(PR_MODULE_ID, PR_ATMO_FLAG);
+  if (scene) {
+    await scene.unsetFlag(PR_MODULE_ID, PR_ATMO_FLAG);
+  }
 
+  _prFxStops++;
+  const records = new Map([..._prRunFx].map(record => [record.key, record]));
+  for (const record of _prFxLedgerRead()) if (!records.has(record.key)) records.set(record.key, record);
   _prRunFx.clear();
-  const ledger = _prFxLedgerRead();
-  for (const record of ledger) await prFxStopGlobal(record);
+  for (const record of records.values()) await prFxStopGlobal(record);
 
   game.socket.emit(_PR_SOCKET, { type: "pr-clear-overlay" });
   prStopMomentLocal();
@@ -372,10 +593,14 @@ window.prClearAllMomentEffects = async function() {
   ui.notifications.info(game.i18n.localize("perceived-reality.Moments.Notify.Cleared"));
 };
 
-window.prClearAllPerceptionState = async function() {
+window.prClearAllPerceptionState = async function(element) {
   if (!game.user.isGM) return;
   const scene = canvas?.scene;
-  await _prClearScenePerception(scene);
+  if (!await _prClearScenePerception(scene)) {
+    const set = doc => _prMomentGroupFlags().filter(flag => doc.getFlag(PR_MODULE_ID, flag)?.length);
+    const left = [scene?.tokens, scene?.tiles, scene?.lights, scene?.walls].flatMap(docs => [...(docs ?? [])]).filter(doc => set(doc).length);
+    if (!await _prClearUnrecorded("Perception", left, doc => Object.assign({}, ...set(doc).map(flag => prUnsetKey(`flags.${PR_MODULE_ID}`, flag))), element)) return;
+  }
 
   canvas.perception?.update({ refreshVision: true, refreshLighting: true });
   prRefreshTilePerception();
@@ -387,19 +612,36 @@ window.prClearAllPerceptionState = async function() {
 };
 
 async function _prClearSceneDisguises(scene) {
-  if (!scene) return;
+  let cleared = 0;
+  if (!scene) return cleared;
+  const looks = `flags.${PR_MODULE_ID}.${PR_FLAG_DISGUISES}`;
 
   for (const tokenDoc of scene.tokens ?? []) {
-    if (tokenDoc.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES)) {
-      await tokenDoc.unsetFlag(PR_MODULE_ID, PR_FLAG_DISGUISES);
+    const record = _prMomentRecord(tokenDoc);
+    if (!record.disguises.size) continue;
+    const current = tokenDoc.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES) ?? {};
+    const removed = {};
+    const restored = {};
+    for (const [group, was] of record.disguises) {
+      if (group in current) Object.assign(removed, prUnsetKey(looks, group));
+      if (was) restored[`${looks}.${group}`] = was;
     }
+    record.disguises.clear();
+    // updates merge entries, so remove the disguise before restoring it
+    await tokenDoc.update({ ...removed, ..._prMomentRecordChange(tokenDoc, record) }, { prMoment: true });
+    if (Object.keys(restored).length) await tokenDoc.update(restored, { prMoment: true });
+    cleared++;
   }
+  return cleared;
 }
 
-window.prClearAllDisguises = async function() {
+window.prClearAllDisguises = async function(element) {
   if (!game.user.isGM) return;
   const scene = canvas?.scene;
-  await _prClearSceneDisguises(scene);
+  if (!await _prClearSceneDisguises(scene)) {
+    const left = [...(scene?.tokens ?? [])].filter(doc => Object.keys(doc.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES) ?? {}).length);
+    if (!await _prClearUnrecorded("Disguises", left, () => prUnsetKey(`flags.${PR_MODULE_ID}`, PR_FLAG_DISGUISES), element)) return;
+  }
 
   prRefreshTokenDisguises();
 
@@ -407,7 +649,9 @@ window.prClearAllDisguises = async function() {
 };
 
 Hooks.once("ready", async function() {
-  game.socket.on(_PR_SOCKET, function(data) {
+  game.socket.on(_PR_SOCKET, function(data, senderId) {
+    // the server relays socket messages from any user
+    if (!game.users.get(senderId)?.isGM) return;
     if (data?.type === "pr-run-moment" && data.moment) _prPresentMoment(data.moment);
     if (data?.type === "pr-clear-overlay") { prStopMomentLocal(); prClearOverlayLocal(); }
     if (data?.type === "pr-stop-moment") prStopMomentLocal();
@@ -415,6 +659,7 @@ Hooks.once("ready", async function() {
 
   await _prMigrateSceneMoments();
   await _prMigrateAtmospheres();
+  _prScheduleAtmoEnds();
 
   window.PerceivedRealityMoments = {
     open: (scene) => prOpenMomentBuilder(scene),
@@ -424,14 +669,21 @@ Hooks.once("ready", async function() {
   };
   const mod = game.modules.get(PR_MODULE_ID);
   if (mod) mod.api = Object.assign(mod.api ?? {}, window.PerceivedRealityMoments);
+  await _prMigrateSoundClips();
 });
+
+Hooks.on("updateScene", function(_scene, change) {
+  if (foundry.utils.hasProperty(change, `flags.${PR_MODULE_ID}`)) _prScheduleAtmoEnds();
+});
+Hooks.on("userConnected", () => _prScheduleAtmoEnds());
 
 Hooks.on("updateScene", function(scene, change) {
   if (!game.user.isGM || change.active !== true) return;
   const moments = prGetMomentsForScene(scene.id).filter(m => m.trigger === "activation");
   if (!moments.length) return;
   setTimeout(() => {
-    for (const moment of moments) prRunMoment(moment, scene);
+    if (game.user !== game.users.activeGM || !game.scenes.get(scene.id)?.active) return;
+    prRunMoment({ ...moments[0], clips: moments.flatMap(moment => moment.clips ?? []) }, scene);
   }, 3000);
 });
 

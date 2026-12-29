@@ -188,9 +188,10 @@ function _prBuildCurtain(cfg, durSec) {
     }
   } else if (fx === "flash") {
     const f = document.createElement("div");
-    f.className = "pr-ov-flash";
+    const calm = prCalm();
+    f.className = calm ? "pr-ov-flash pr-ov-calm" : "pr-ov-flash";
     f.style.background = prHexToRgba(cfg.c1, 0.85);
-    f.style.animationDuration = (1.4 + Math.random()) + "s";
+    f.style.animationDuration = ((calm ? 4 : 1.4) + Math.random()) + "s";
     look.appendChild(f);
   } else if (fx !== "none") {
     for (let i = 0; i < n; i++) {
@@ -266,7 +267,7 @@ window.prPlayTransitionClip = function(cfg, durSec) {
   const atmo = document.getElementById("pr-ov-atmo");
   const prevFilter = atmo.style.backdropFilter;
   atmo.style.backdropFilter = (prevFilter ? prevFilter + " " : "") + "blur(" + (cfg.blur ?? 6) + "px) brightness(0.85)";
-  if (warp) curtain.classList.add("pr-ov-warp");
+  if (warp && !prCalm()) curtain.classList.add("pr-ov-warp");
 
   curtain.style.transition = "opacity " + inMs + "ms ease";
   requestAnimationFrame(() => { curtain.style.opacity = 1; });
@@ -285,11 +286,33 @@ window.prPlayTransitionClip = function(cfg, durSec) {
 
 let _prNarrationTimers = [];
 let _prNarrationInterval = null;
+let _prNarrationWatch = null;
+
+function _prPlaceNarration() {
+  const box = document.getElementById("pr-ov-narration");
+  if (!box) return;
+  const bar = document.getElementById("hotbar")?.getBoundingClientRect(), side = document.getElementById("sidebar")?.getBoundingClientRect();
+  box.style.setProperty("--pr-ov-clear", bar?.height ? `${Math.round(window.innerHeight - bar.top + 16)}px` : "0px");
+  const taken = side?.width && side.left > window.innerWidth / 2 ? Math.round(window.innerWidth - side.left) : 0;
+  box.style.setProperty("--pr-ov-side", `${taken}px`);
+}
+
+function _prWatchNarrationRoom(on) {
+  _prNarrationWatch?.disconnect();
+  _prNarrationWatch = null;
+  const watched = on ? ["hotbar", "sidebar"].map(id => document.getElementById(id)).filter(Boolean) : [];
+  if (!watched.length) return;
+  _prNarrationWatch = new ResizeObserver(_prPlaceNarration);
+  for (const el of watched) _prNarrationWatch.observe(el);
+}
+
+window.addEventListener("resize", () => { if (_prNarrationWatch) _prPlaceNarration(); });
 
 function _prClearNarrationTimers() {
   if (_prNarrationInterval) { clearInterval(_prNarrationInterval); _prNarrationInterval = null; }
   for (const id of _prNarrationTimers) clearTimeout(id);
   _prNarrationTimers = [];
+  _prWatchNarrationRoom(false);
 }
 
 window.prClearNarrationLocal = function() {
@@ -312,6 +335,8 @@ window.prPlayNarrationClip = function(cfg, durSec, moment, atTime) {
   bottom.className = "pr-ov-lb pr-ov-lb-bottom";
   box.className = "pr-ov-narration";
   box.textContent = "";
+  _prPlaceNarration();
+  _prWatchNarrationRoom(true);
 
   document.body.classList.add("pr-ov-narrating");
 
@@ -329,28 +354,46 @@ window.prPlayNarrationClip = function(cfg, durSec, moment, atTime) {
       _prNarrationInterval = null;
       _prNarrationTimers.push(setTimeout(() => {
         document.body.classList.remove("pr-ov-narrating");
-        _prNarrationTimers.push(setTimeout(() => { box.textContent = ""; }, 900));
+        _prNarrationTimers.push(setTimeout(() => { box.textContent = ""; _prWatchNarrationRoom(false); }, 900));
       }, holdTime));
     }
   }, typeMs);
 };
 
+const _prMomentSounds = new Set();
+let _prSoundStops = 0;
+
+function _prEndMomentSound(entry) {
+  if (!_prMomentSounds.delete(entry)) return;
+  clearTimeout(entry.timer);
+  entry.sound.stop()?.catch?.(() => {});
+}
+
 window.prPlaySoundClip = async function(cfg, durSec) {
   if (!cfg.path) return;
   const helper = foundry.audio?.AudioHelper;
+  const stops = _prSoundStops;
   try {
     const sound = await helper.play({ src: cfg.path, volume: cfg.volume ?? 0.8, loop: !!cfg.loop }, false);
-    if (cfg.loop && sound) {
-      setTimeout(() => { try { sound.stop(); } catch (e) { } }, Math.max(1, durSec) * 1000);
-    }
+    if (!sound) return;
+    const entry = { sound, timer: null };
+    _prMomentSounds.add(entry);
+    if (stops !== _prSoundStops) return _prEndMomentSound(entry);
+    entry.timer = setTimeout(() => _prEndMomentSound(entry), Math.max(1, durSec) * 1000);
   } catch (err) {
     console.error("[perceived-reality] sound playback failed:", err);
   }
 };
 
+window.prStopMomentSoundsLocal = function() {
+  _prSoundStops++;
+  for (const entry of [..._prMomentSounds]) _prEndMomentSound(entry);
+};
+
 window.prClearOverlayLocal = function() {
   _prClearTransitionTimers();
   _prClearNarrationTimers();
+  prStopMomentSoundsLocal();
   _prEnsureOverlayLayers();
 
   const curtain = document.getElementById("pr-ov-curtain");
@@ -378,6 +421,7 @@ Hooks.on("canvasReady", function() {
 });
 
 Hooks.on("controlToken", function() { prApplyAtmosphereFromScene(); });
+globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").addEventListener("change", () => prApplyAtmosphereFromScene());
 
 Hooks.on("updateToken", function(_doc, change) {
   if (change.detectionModes || change.flags?.[PR_MODULE_ID]) prRequestRefresh("prApplyAtmosphereFromScene");

@@ -21,6 +21,7 @@ function _prEnsureDisguiseTexture(path) {
 function _prDisguiseEntryForViewer(tokenDoc, perspective) {
   if (perspective.seesTruth) return null;
   if (perspective.selfId && tokenDoc.id === perspective.selfId) return null;
+  if (perspective.selfIds?.has(tokenDoc.id)) return null;
   const disguises = tokenDoc.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES) ?? {};
   for (const group of PR_PERCEPTION_GROUPS) {
     const entry = disguises[group.id];
@@ -34,7 +35,7 @@ window.prClientDisguisePerspective = function() {
   const isGM = game.user?.isGM ?? false;
   if (!isGM) return { seesTruth: false, groups: prClientPerceivedGroups(), selfId: null };
 
-  const override = window.prViewAsOverride;
+  const override = window.prCaptureViewActive?.() ? null : window.prViewAsOverride;
   if (override?.mode === "all") return { seesTruth: true, groups: null, selfId: null };
   const seen = prPreviewedToken(override);
   if (seen) return { seesTruth: false, groups: prGroupsForTokenDoc(seen), selfId: seen.id };
@@ -43,11 +44,10 @@ window.prClientDisguisePerspective = function() {
   const seeAll = game.settings.get(PR_MODULE_ID, "gmSeeAllDisguises") ?? true;
   if (seeAll) return { seesTruth: true, groups: null, selfId: null };
 
-  const controlled = canvas.tokens?.controlled ?? [];
-  const viewer = controlled[0]?.document ?? null;
-  if (!viewer) return { seesTruth: false, groups: null, selfId: null };
+  const controlled = (canvas.tokens?.controlled ?? []).map(t => t.document);
+  if (!controlled.length) return { seesTruth: false, groups: null, selfId: null };
 
-  return { seesTruth: false, groups: prGroupsForTokenDoc(viewer), selfId: viewer.id };
+  return { seesTruth: false, groups: prGroupsForTokenDocs(controlled), selfId: null, selfIds: new Set(controlled.map(doc => doc.id)) };
 };
 
 window.prDisguiseFor = function(tokenDoc) {
@@ -67,8 +67,18 @@ window.prRefreshTokenDisguises = function() {
   }
 };
 
+window.prDisguiseHoldsMesh = function(token) {
+  return !!token?._prDisguised && !!token._prDisguiseTexture && token.mesh?.texture === token._prDisguiseTexture;
+};
+
+window.prSetRealTexture = function(token, texture) {
+  if (prDisguiseHoldsMesh(token)) token._prRealTexture = texture;
+};
+
 Hooks.on("refreshToken", function(token) {
   if (!token.document) return;
+  // core redraws every token on each movement frame
+  if (!token._prDisguised && !token.document.getFlag(PR_MODULE_ID, PR_FLAG_DISGUISES)) return;
 
   const perspective = prClientDisguisePerspective();
   const entry = _prDisguiseEntryForViewer(token.document, perspective);
@@ -88,6 +98,7 @@ Hooks.on("refreshToken", function(token) {
     if (tex && token.mesh && token.mesh.texture !== PIXI.Texture.EMPTY) {
       if (!token._prRealTexture && token.mesh.texture !== tex) token._prRealTexture = token.mesh.texture;
       if (token.mesh.texture !== tex) token.mesh.texture = tex;
+      token._prDisguiseTexture = tex;
     }
 
     if (token.bars) token.bars.visible = false;
@@ -112,6 +123,7 @@ Hooks.on("refreshToken", function(token) {
       token.border.tint = token._prRealTint;
     }
     token._prDisguised = false;
+    token._prDisguiseTexture = null;
     token._prRealTexture = null;
     token._prRealBars = null;
     token._prRealName = null;

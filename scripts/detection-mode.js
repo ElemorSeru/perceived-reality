@@ -2,6 +2,27 @@ function _prResolveDetectionModeClass() {
   return foundry.canvas?.perception?.DetectionMode ?? DetectionMode;
 }
 
+function _prViewerModeEntry(tokenDoc, id) {
+  const modes = tokenDoc?.detectionModes;
+  return Array.isArray(modes) ? modes.find(m => m.id === id) : modes?.[id];
+}
+
+function _prSightDetects(visionSource, config) {
+  const doc = visionSource.object?.document;
+  const basic = CONFIG.Canvas.detectionModes.basicSight;
+  basic._prDelegating = true;
+  try {
+    for (const id of ["lightPerception", "basicSight"]) {
+      const core = CONFIG.Canvas.detectionModes[id];
+      const entry = _prViewerModeEntry(doc, id);
+      if (core && entry?.enabled && core.testVisibility(visionSource, entry, config)) return true;
+    }
+  } finally {
+    basic._prDelegating = false;
+  }
+  return false;
+}
+
 Hooks.once("init", () => {
   const BaseDetectionMode = _prResolveDetectionModeClass();
 
@@ -35,13 +56,11 @@ Hooks.once("init", () => {
         return true;
       }
 
-      // Range/LOS are irrelevant for these modes; always pass through
-      _testRange(visionSource, mode, target, test) {
-        return true;
-      }
-
-      _testLOS(visionSource, mode, target, test) {
-        return true;
+      testVisibility(visionSource, mode, config = {}) {
+        if (!mode.enabled) return false;
+        if (!this._canDetect(visionSource, config.object)) return false;
+        if (game.user.isGM && game.settings.get(PR_MODULE_ID, "gmSeeAll")) return true;
+        return _prSightDetects(visionSource, config);
       }
     })();
 
@@ -59,14 +78,16 @@ Hooks.once("ready", () => {
   if (bs._prWrapped) return;
 
   const _origCanDetect = bs._canDetect.bind(bs);
-  bs._canDetect = function(visionSource, target) {
+  // v14 passes the level as a third argument
+  bs._canDetect = function(visionSource, target, ...rest) {
+    if (this._prDelegating) return _origCanDetect(visionSource, target, ...rest);
     const targetDoc = target?.document;
     const targetGroups = targetDoc?.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
     if (targetGroups && targetGroups.length > 0) {
       if (game.user.isGM && game.settings.get(PR_MODULE_ID, "gmSeeAll")) return true;
       return false;
     }
-    return _origCanDetect(visionSource, target);
+    return _origCanDetect(visionSource, target, ...rest);
   };
   bs._prWrapped = true;
 });

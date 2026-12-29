@@ -1,21 +1,53 @@
 let _prTileView = null;
+const _prTileTouched = new Set();
+const _prTileMuted = new Set();
 
 window.prRefreshTilePerception = function() {
   if (!canvas?.scene) return;
 
   _prTileView = prPerceptionView();
 
-  // Redraw every tile since a tile may have just lost its last grouping
   for (const tile of canvas.tiles?.placeables ?? []) {
+    const groups = tile.document.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
+    if (!groups?.length && !_prTileTouched.has(tile.id)) continue;
     tile.renderFlags?.set({ refreshState: true });
   }
 };
 
+function _prTileUnheard(tile) {
+  const groups = tile.document.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
+  if (!groups?.length) return false;
+  const view = _prTileView ?? (_prTileView = prPerceptionView());
+  return !view.isGM && !prPerceives(view, groups);
+}
+
+function _prTileSyncSound(tile) {
+  if (_prTileUnheard(tile) === _prTileMuted.has(tile.id)) return;
+  _prTileMuted.delete(tile.id);
+  const video = game.video?.getVideoSource?.(tile.texture);
+  if (video) video.volume = tile.volume;
+}
+
+Hooks.once("setup", function() {
+  const proto = CONFIG.Tile.objectClass.prototype;
+  let owner = proto;
+  while (owner && !Object.getOwnPropertyDescriptor(owner, "volume")) owner = Object.getPrototypeOf(owner);
+  const original = owner ? Object.getOwnPropertyDescriptor(owner, "volume").get : null;
+  if (typeof original !== "function") return;
+  Object.defineProperty(proto, "volume", { configurable: true, get() {
+    if (!_prTileUnheard(this)) return original.call(this);
+    _prTileMuted.add(this.id);
+    return 0;
+  } });
+});
+
 Hooks.on("refreshTile", function(tile) {
   const tileGroups = tile.document.getFlag(PR_MODULE_ID, PR_FLAG_PERCEPTION_GROUPS);
   const baseVisible = tile.visible;
+  _prTileSyncSound(tile);
 
   if (!tileGroups || tileGroups.length === 0) {
+    if (!_prTileTouched.delete(tile.id)) return;
     const baseAlpha = tile.document.alpha ?? 1;
     tile.visible = baseVisible;
     tile.alpha = baseAlpha;
@@ -24,6 +56,7 @@ Hooks.on("refreshTile", function(tile) {
     return;
   }
 
+  _prTileTouched.add(tile.id);
   const view = _prTileView ?? (_prTileView = prPerceptionView());
   const matches = prPerceives(view, tileGroups);
 
@@ -53,7 +86,7 @@ Hooks.on("refreshTile", function(tile) {
   }
 });
 
-Hooks.on("canvasReady", function() { prRefreshTilePerception(); });
+Hooks.on("canvasReady", function() { _prTileTouched.clear(); prRefreshTilePerception(); });
 Hooks.on("updateTile", function() { prRequestRefresh("prRefreshTilePerception"); });
 Hooks.on("controlToken", function() { prRefreshTilePerception(); });
 Hooks.on("updateToken", function(_doc, change) {

@@ -34,7 +34,7 @@ Hooks.once("init", function() {
 
   function fmt(key, data) { return game.i18n.format(`perceived-reality.Moments.${key}`, data); }
 
-  async function askChoice(titleKey, contentHtml, yes, no) {
+  async function askChoice(titleKey, contentHtml, yes, no, beside) {
     return await resolveDialogClass().wait({
       classes: ["pr-mb-dialog"],
       window: { title: loc(titleKey) },
@@ -43,7 +43,8 @@ Hooks.once("init", function() {
         { action: "yes", label: loc(yes.label), icon: yes.icon, default: true, callback: () => true },
         { action: "no", label: loc(no.label), icon: no.icon, callback: () => false }
       ],
-      rejectClose: false
+      rejectClose: false,
+      ...prDialogWindow(beside)
     });
   }
 
@@ -52,7 +53,7 @@ Hooks.once("init", function() {
     return foundry.applications?.api?.DialogV2;
   }
 
-  async function confirmDelete(titleKey, contentHtml) {
+  async function confirmDelete(titleKey, contentHtml, beside) {
     const DialogClass = resolveDialogClass();
     return await DialogClass.wait({
       classes: ["pr-mb-dialog"],
@@ -62,7 +63,8 @@ Hooks.once("init", function() {
         { action: "delete", label: loc("CatalogDelete"), icon: "fa-solid fa-trash", callback: () => true },
         { action: "cancel", label: loc("CatalogDeleteCancel"), icon: "fa-solid fa-xmark", default: true, callback: () => false }
       ],
-      rejectClose: false
+      rejectClose: false,
+      ...prDialogWindow(beside)
     });
   }
 
@@ -151,8 +153,8 @@ Hooks.once("init", function() {
   class PRMomentBuilder extends HbsMixin(AppV2) {
     static DEFAULT_OPTIONS = {
       id: "pr-moment-builder",
-      classes: ["pr-moment-builder"],
-      window: { title: "perceived-reality.Moments.BuilderTitle", resizable: true },
+      classes: ["pr-moment-builder", "themed", "theme-dark"],
+      window: { title: "perceived-reality.Moments.BuilderTitle", icon: PR_MODULE_ICON, resizable: true },
       position: { width: 1000, height: 660 }
     };
 
@@ -172,6 +174,11 @@ Hooks.once("init", function() {
       prApplyPerceptionView(null);
     }
 
+    async _preClose(options) {
+      await this._settleUnsaved("CloseContent");
+      return super._preClose(options);
+    }
+
     async _onClose(options) {
       if (PRMomentBuilder.current === this) PRMomentBuilder.current = null;
       prApplyPerceptionView(null);
@@ -184,6 +191,7 @@ Hooks.once("init", function() {
 
     _loadGroup(momentId) {
       this._moments = prGetMomentsForScene(this._groupSceneId);
+      this._loaded = JSON.stringify(this._moments);
       if (!this._moments.length) this._moments.push(prNewMoment(this._groupSceneId));
       this._mi = Math.max(0, this._moments.findIndex(m => m.id === momentId));
       this._selId = null;
@@ -196,16 +204,52 @@ Hooks.once("init", function() {
     }
 
     async _saveGroup() {
-      await prSaveMomentsForScene(this._groupSceneId, this._moments);
+      const selected = this.momentData?.id;
+      this._saving = true;
+      let merged;
+      try {
+        merged = await prSaveMomentsForScene(this._groupSceneId, this._moments, JSON.parse(this._loaded));
+      } finally {
+        this._saving = false;
+      }
+      this._loaded = JSON.stringify(merged);
+      if (this._loaded !== JSON.stringify(this._moments)) {
+        this._moments = foundry.utils.deepClone(merged);
+        if (!this._moments.length) this._moments.push(prNewMoment(this._groupSceneId));
+        this._mi = Math.max(0, this._moments.findIndex(m => m.id === selected));
+        if (this.momentData.id !== selected) this._selId = null;
+        this._rebuild();
+      }
       this._baseline = JSON.stringify(this._moments);
     }
 
-    async _settleUnsaved() {
+    _onLibraryChange() {
+      if (!this.rendered || this._saving) return;
+      if (JSON.stringify(this._moments) !== this._baseline) return;
+      if (JSON.stringify(prGetMomentsForScene(this._groupSceneId)) === this._loaded) return;
+      const selected = this.momentData?.id;
+      const clip = this._selId;
+      this._loadGroup(selected);
+      if (this.momentData.id === selected) this._selId = clip;
+      this._rebuild();
+    }
+
+    async _showGroup(groupId, momentId) {
+      if (groupId !== this._groupSceneId) return this._switchGroup(groupId, momentId);
+      const at = this._moments.findIndex(m => m.id === momentId);
+      if ((at < 0) || (at === this._mi)) return;
+      this._mi = at;
+      this._selId = null;
+      this._applyFit();
+      this._rebuild();
+    }
+
+    async _settleUnsaved(question = "SwitchContent") {
       if (JSON.stringify(this._moments) === this._baseline) return;
       const save = await askChoice("SwitchTitle",
-        `<p>${fmt("SwitchContent", { group: prEscapeHtml(this._groupName(this._groupSceneId)) })}</p>`,
+        `<p>${fmt(question, { group: prEscapeHtml(this._groupName(this._groupSceneId)) })}</p>`,
         { label: "SwitchSave", icon: "fa-solid fa-floppy-disk" },
-        { label: "SwitchDiscard", icon: "fa-solid fa-xmark" });
+        { label: "SwitchDiscard", icon: "fa-solid fa-xmark" }, this.element);
       if (save !== false) await this._saveGroup();
     }
 
@@ -275,6 +319,7 @@ Hooks.once("init", function() {
         if (!entries.length) {
           const empty = document.createElement("option");
           empty.disabled = true;
+          empty.dataset.placeholder = "";
           empty.textContent = loc("GroupEmpty");
           group.appendChild(empty);
         }
@@ -298,6 +343,30 @@ Hooks.once("init", function() {
 
     async _prepareContext() { return {}; }
 
+    _onDetach(from, to) {
+      super._onDetach?.(from, to);
+      this._restoreScroll();
+    }
+
+    _onAttach(from, to) {
+      super._onAttach?.(from, to);
+      this._restoreScroll();
+    }
+
+    _restoreScroll() {
+      const scroller = this._root?.querySelector(".pr-mb-timeline-scroll");
+      if (scroller) {
+        scroller.scrollLeft = this._tlScrollLeft;
+        scroller.scrollTop = this._tlScrollTop ?? 0;
+      }
+      this._restoreInspectorScroll();
+    }
+
+    // a detached window keeps drawing while the main window is hidden
+    _frameWindow() {
+      return this._root?.ownerDocument?.defaultView ?? window;
+    }
+
     _onRender() {
       this._root = this.element.querySelector(".pr-mb-root");
       this._build();
@@ -309,7 +378,10 @@ Hooks.once("init", function() {
 
     _rebuild() {
       const scroller = this._root?.querySelector(".pr-mb-timeline-scroll");
-      if (scroller) this._tlScrollLeft = scroller.scrollLeft;
+      if (scroller) {
+        this._tlScrollLeft = scroller.scrollLeft;
+        this._tlScrollTop = scroller.scrollTop;
+      }
       this._saveInspectorScroll();
       this._build();
     }
@@ -319,18 +391,25 @@ Hooks.once("init", function() {
       if (insp) {
         this._inspScrollTop = insp.scrollTop;
         this._inspScrollClip = this._inspBuiltFor ?? null;
+        this._targetListTops = new Map([...insp.querySelectorAll(".pr-mb-target-list")].map(el => [el.previousElementSibling?.textContent, el.scrollTop]));
       }
     }
 
     _restoreInspectorScroll() {
       const insp = this._root?.querySelector(".pr-mb-inspector");
       if (!insp) return;
-      insp.scrollTop = this._inspScrollClip === this._selId ? (this._inspScrollTop ?? 0) : 0;
+      const same = this._inspScrollClip === this._selId;
+      for (const el of insp.querySelectorAll(".pr-mb-target-list")) {
+        el.scrollTop = same ? (this._targetListTops?.get(el.previousElementSibling?.textContent) ?? 0) : 0;
+      }
+      insp.scrollTop = same ? (this._inspScrollTop ?? 0) : 0;
     }
 
     _build() {
       const root = this._root;
       if (!root) return;
+      if (this._builtMoment !== this.momentData.id) this._tlScrollTop = 0;
+      this._builtMoment = this.momentData.id;
       root.innerHTML = "";
       root.appendChild(this._buildToolbar());
       root.appendChild(this._buildPalette());
@@ -343,7 +422,16 @@ Hooks.once("init", function() {
       root.appendChild(main);
 
       const scroller = root.querySelector(".pr-mb-timeline-scroll");
-      if (scroller) scroller.scrollLeft = this._tlScrollLeft;
+      if (scroller) {
+        scroller.scrollLeft = this._tlScrollLeft;
+        scroller.scrollTop = this._tlScrollTop ?? 0;
+        // v14 moves redraw the builder without saving its current state
+        scroller.addEventListener("scroll", () => {
+          if (!scroller.isConnected) return;
+          this._tlScrollLeft = scroller.scrollLeft;
+          this._tlScrollTop = scroller.scrollTop;
+        });
+      }
       this._restoreInspectorScroll();
     }
 
@@ -370,9 +458,17 @@ Hooks.once("init", function() {
       if (missing) {
         const chip = mkEl("div", "pr-mb-missing");
         chip.appendChild(mkEl("i", "fa-solid fa-link-slash"));
-        chip.appendChild(document.createTextNode(fmt("MissingTargets", { count: missing })));
+        chip.appendChild(document.createTextNode(fmt(missing === 1 ? "MissingTargetsOne" : "MissingTargets", { count: missing })));
         chip.title = loc("MissingTargetsHint");
         left.appendChild(chip);
+      }
+
+      if (prCalm()) {
+        const calm = mkEl("div", "pr-mb-calm");
+        calm.appendChild(mkEl("i", "fa-solid fa-universal-access"));
+        calm.appendChild(document.createTextNode(loc("CalmEffects")));
+        calm.title = loc("CalmEffectsHint");
+        left.appendChild(calm);
       }
 
       left.appendChild(mkEl("div", "pr-mb-toolbar-divider"));
@@ -404,15 +500,20 @@ Hooks.once("init", function() {
 
       const btnRun = mkIconButton("fa-play", loc("Run"), "positive");
       btnRun.addEventListener("click", async () => {
+        const asked = this.momentData.id;
         await this._saveGroup();
+        if (this.momentData.id !== asked) {
+          ui.notifications.warn(loc("Notify.MomentGone"));
+          return;
+        }
         const scene = canvas?.scene;
         if (!scene) return;
         const missing = prMomentMissingTargets(this.momentData, scene);
         if (missing) {
           const play = await askChoice("PlayMissingTitle",
-            `<p>${fmt("PlayMissingContent", { count: missing, scene: prEscapeHtml(scene.name) })}</p>`,
+            `<p>${fmt(missing === 1 ? "PlayMissingContentOne" : "PlayMissingContent", { count: missing, scene: prEscapeHtml(scene.name) })}</p>`,
             { label: "PlayAnyway", icon: "fa-solid fa-play" },
-            { label: "PlayCancel", icon: "fa-solid fa-xmark" });
+            { label: "PlayCancel", icon: "fa-solid fa-xmark" }, this.element);
           if (!play) return;
         }
         prRunMoment(foundry.utils.deepClone(this.momentData), scene);
@@ -426,7 +527,7 @@ Hooks.once("init", function() {
       actions.appendChild(btnStop);
 
       const btnCatalog = mkIconButton("fa-table-cells-large", loc("Catalog"));
-      btnCatalog.addEventListener("click", () => prOpenMomentCatalog());
+      btnCatalog.addEventListener("click", () => prOpenMomentCatalog(this.element));
       actions.appendChild(btnCatalog);
 
       actions.appendChild(mkEl("div", "pr-mb-toolbar-divider"));
@@ -450,7 +551,7 @@ Hooks.once("init", function() {
 
       const btnDelete = mkIconButton("fa-trash", loc("DeleteMoment"), "danger");
       btnDelete.addEventListener("click", async () => {
-        const confirmed = await confirmDelete("CatalogDeleteTitle", `<p>${game.i18n.format("perceived-reality.Moments.CatalogDeleteContent", { name: this.momentData.name })}</p>`);
+        const confirmed = await confirmDelete("CatalogDeleteTitle", `<p>${game.i18n.format("perceived-reality.Moments.CatalogDeleteContent", { name: this.momentData.name })}</p>`, this.element);
         if (!confirmed) return;
         this._moments.splice(this._mi, 1);
         if (!this._moments.length) this._moments.push(prNewMoment(this._groupSceneId));
@@ -469,12 +570,12 @@ Hooks.once("init", function() {
 
       const btnClearPerception = mkIconButton("fa-eye-low-vision", loc("ClearPerception"));
       btnClearPerception.title = loc("ClearPerceptionHint");
-      btnClearPerception.addEventListener("click", () => prClearAllPerceptionState());
+      btnClearPerception.addEventListener("click", () => prClearAllPerceptionState(this.element));
       actions.appendChild(btnClearPerception);
 
       const btnClearDisguises = mkIconButton("fa-user-secret", loc("ClearDisguises"));
       btnClearDisguises.title = loc("ClearDisguisesHint");
-      btnClearDisguises.addEventListener("click", () => prClearAllDisguises());
+      btnClearDisguises.addEventListener("click", () => prClearAllDisguises(this.element));
       actions.appendChild(btnClearDisguises);
 
       bar.appendChild(actions);
@@ -729,7 +830,10 @@ Hooks.once("init", function() {
           base = types.find(t => t[0] === cfg.type)?.[1] ?? loc("Add.fx");
         }
       } else if (clip.type === "perception") return loc("Add.perception") + ": " + prGetGroupLabel(clip.config.group);
-      else if (clip.type === "object") return loc("Add.object") + ": " + prGetGroupLabel(clip.config.group);
+      else if (clip.type === "object") {
+        const swap = clip.config.targetType === "tokenLight" ? { same: "ActionSame", own: "ActionOwn" }[clip.config.action] : null;
+        return loc("Add.object") + ": " + (swap ? loc("Inspector." + swap) : prGetGroupLabel(clip.config.group));
+      }
       else if (clip.type === "atmosphere") return loc("Add.atmosphere") + ": " + prGetGroupLabel(clip.config.group);
       else if (clip.type === "disguise") return loc("Add.disguise") + ": " + prGetGroupLabel(clip.config.group);
       else return clip.type;
@@ -798,6 +902,7 @@ Hooks.once("init", function() {
 
       const resize = !isMarker && e.target.classList.contains("pr-mb-resize");
       const scroller = this._root.querySelector(".pr-mb-timeline-scroll");
+      const view = this._root.ownerDocument.defaultView;
       const startX = e.clientX;
       const startScroll = scroller?.scrollLeft ?? 0;
       const origStart = clip.start;
@@ -821,14 +926,14 @@ Hooks.once("init", function() {
       };
 
       const onUp = () => {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
+        view.removeEventListener("pointermove", onMove);
+        view.removeEventListener("pointerup", onUp);
         if (moved) this._rebuild();
         else this._rebuildInspector();
       };
 
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
+      view.addEventListener("pointermove", onMove);
+      view.addEventListener("pointerup", onUp);
     }
 
     _rebuildInspector() {
@@ -845,6 +950,9 @@ Hooks.once("init", function() {
     _buildInspector() {
       this._inspBuiltFor = this._selId;
       const panel = mkEl("div", "pr-mb-inspector");
+      panel.addEventListener("scroll", () => {
+        if (panel.isConnected) this._saveInspectorScroll();
+      }, true);
       const clip = this._selectedClip();
 
       if (!clip) {
@@ -860,7 +968,7 @@ Hooks.once("init", function() {
       const btnDel = mkIconButton("fa-trash", loc("Inspector.Delete"), "danger");
       btnDel.classList.add("pr-mb-inspector-delete");
       btnDel.addEventListener("click", async () => {
-        const confirmed = await confirmDelete("Inspector.DeleteConfirmTitle", `<p>${loc("Inspector.DeleteConfirmContent")}</p>`);
+        const confirmed = await confirmDelete("Inspector.DeleteConfirmTitle", `<p>${loc("Inspector.DeleteConfirmContent")}</p>`, this.element);
         if (!confirmed) return;
         const i = this.momentData.clips.findIndex(c => c.id === clip.id);
         if (i !== -1) this.momentData.clips.splice(i, 1);
@@ -1012,7 +1120,7 @@ Hooks.once("init", function() {
         pathInput.value = cfg.path;
         pathInput.addEventListener("change", () => { cfg.path = pathInput.value; });
         const browse = mkEl("button", "", loc("Inspector.Browse"));
-        browse.addEventListener("click", () => {
+        browse.addEventListener("click", async () => {
           const FP = foundry.applications?.apps?.FilePicker?.implementation
             ?? foundry.applications?.apps?.FilePicker
             ?? FilePicker;
@@ -1021,7 +1129,11 @@ Hooks.once("init", function() {
             current: cfg.path,
             callback: (path) => { cfg.path = path; pathInput.value = path; }
           });
-          picker.browse();
+          // the picker's first render loses its requested window
+          const where = prDialogWindow(this.element).renderOptions;
+          if (!where) return picker.browse();
+          await picker.browse(undefined, { render: false });
+          picker.render({ force: true, ...where });
         });
         pathRow.appendChild(pathInput);
         pathRow.appendChild(browse);
@@ -1088,13 +1200,27 @@ Hooks.once("init", function() {
         gridH("PerceptionGroup", mkField(loc("Inspector.Group"), mkSelect(groupOptions(), cfg.group, v => { cfg.group = v; })));
         gridH("PerceptionTargets", this._buildTargetPicker(loc("Inspector.Tokens"), this._scene.tokens.contents.map(t => [t.id, t.name]), cfg.tokenIds, "token"));
       } else if (clip.type === "object") {
+        const lights = cfg.targetType === "tokenLight";
+        const tokenish = type => type === "token" || type === "tokenLight";
         gridH("TargetType", mkField(loc("Inspector.TargetType"), mkSelect(
-          [["token", loc("Inspector.Tokens")], ["tile", loc("Inspector.Tiles")], ["light", loc("Inspector.Lights")], ["wall", loc("Inspector.Doors")]],
+          [["token", loc("Inspector.Tokens")], ["tile", loc("Inspector.Tiles")], ["light", loc("Inspector.Lights")], ["wall", loc("Inspector.Doors")], ["tokenLight", loc("Inspector.TokenLights")]],
           cfg.targetType,
-          v => { cfg.targetType = v; cfg.ids = []; this._rebuildInspector(); }
+          v => {
+            if (!(tokenish(v) && tokenish(cfg.targetType))) cfg.ids = [];
+            cfg.targetType = v;
+            if (v !== "tokenLight" && cfg.action !== "remove") cfg.action = "add";
+            this._rebuildInspector();
+          }
         )));
-        gridH("GroupingAction", mkField(loc("Inspector.Action"), mkSelect([["add", loc("Inspector.ActionAdd")], ["remove", loc("Inspector.ActionRemoveGroup")]], cfg.action, v => { cfg.action = v; })));
-        gridH("GroupingGroup", mkField(loc("Inspector.Group"), mkSelect(groupOptions(), cfg.group, v => { cfg.group = v; })));
+        const actions = [["add", loc("Inspector.ActionAdd")], ["remove", loc("Inspector.ActionRemoveGroup")]];
+        if (lights) actions.push(["same", loc("Inspector.ActionSame")], ["own", loc("Inspector.ActionOwn")]);
+        gridH("GroupingAction", mkField(loc("Inspector.Action"), mkSelect(actions, cfg.action, v => {
+          cfg.action = v;
+          if (lights) this._rebuildInspector();
+        })));
+        if (!lights || cfg.action === "add" || cfg.action === "remove") {
+          gridH("GroupingGroup", mkField(loc("Inspector.Group"), mkSelect(groupOptions(), cfg.group, v => { cfg.group = v; })));
+        }
         gridH("GroupingTargets", this._buildTargetPicker(loc("Inspector.Targets"), this._objectChoices(cfg.targetType), cfg.ids, cfg.targetType));
       } else if (clip.type === "atmosphere") {
         gridH("AtmosphereGroup", mkField(loc("Inspector.Group"), mkSelect(groupOptions(), cfg.group, v => { cfg.group = v; })));
@@ -1390,7 +1516,7 @@ Hooks.once("init", function() {
     }
 
     _objectChoices(targetType) {
-      if (targetType === "token") return this._scene.tokens.contents.map(t => [t.id, t.name]);
+      if (targetType === "token" || targetType === "tokenLight") return this._scene.tokens.contents.map(t => [t.id, t.name]);
       if (targetType === "tile") {
         return this._scene.tiles.contents.map(t => {
           const src = t.texture?.src ?? "";
@@ -1412,10 +1538,11 @@ Hooks.once("init", function() {
 
     _prLocateTarget(targetType, id) {
       if (!this._scene || canvas?.scene?.id !== this._scene.id) return;
+      const type = targetType === "tokenLight" ? "token" : targetType;
       const collections = { token: this._scene.tokens, tile: this._scene.tiles, light: this._scene.lights, wall: this._scene.walls };
-      const doc = collections[targetType]?.get(id);
+      const doc = collections[type]?.get(id);
       if (!doc) return;
-      prLocatePoint(prTargetPoint(targetType, doc));
+      prLocatePoint(prTargetPoint(type, doc));
     }
 
     _buildTargetPicker(label, choices, selectedIds, targetType) {
@@ -1465,10 +1592,11 @@ Hooks.once("init", function() {
       const run = { id: prCurrentRunId(), startedAt: performance.now(), total };
       this._playRun = run;
 
-      const tick = (now) => {
+      const tick = () => {
         // look it up each frame since rebuilds replace it
         const playhead = this._playheadEl;
-        const t = (now - run.startedAt) / 1000;
+        // a popup's animation frames use its own clock
+        const t = (performance.now() - run.startedAt) / 1000;
         if (this._playRun !== run || prCurrentRunId() !== run.id || t >= run.total) {
           if (this._playRun === run) this._playRun = null;
           if (playhead && !this._playRun) playhead.style.display = "none";
@@ -1478,9 +1606,9 @@ Hooks.once("init", function() {
           playhead.style.display = "block";
           playhead.style.left = (90 + t * this._pps) + "px";
         }
-        requestAnimationFrame(tick);
+        this._frameWindow().requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
+      this._frameWindow().requestAnimationFrame(tick);
     }
   }
 
@@ -1491,6 +1619,24 @@ Hooks.on("canvasReady", function() {
   window.PRMomentBuilderClass?.current?._onViewedScene();
 });
 
+for (const hook of ["createSetting", "updateSetting"]) {
+  Hooks.on(hook, function(setting) {
+    if (setting?.key === `${PR_MODULE_ID}.momentLibrary`) window.PRMomentBuilderClass?.current?._onLibraryChange();
+  });
+}
+
+function _prShowMomentBuilder(pickerScene, groupSceneId, momentId) {
+  const open = PRMomentBuilderClass.current;
+  if (!open?.rendered) {
+    new PRMomentBuilderClass(pickerScene, {}, groupSceneId, momentId).render(true);
+    return;
+  }
+  if (open.minimized) open.maximize();
+  open.bringToFront();
+  open.element?.ownerDocument?.defaultView?.focus();
+  open._showGroup(groupSceneId, momentId);
+}
+
 window.prOpenMomentBuilder = function(scene) {
   if (!game.user.isGM) return;
   scene = scene ?? canvas?.scene ?? game.scenes?.active;
@@ -1499,7 +1645,7 @@ window.prOpenMomentBuilder = function(scene) {
     return;
   }
   if (!window.PRMomentBuilderClass) return;
-  new PRMomentBuilderClass(scene, {}, scene.id).render(true);
+  _prShowMomentBuilder(scene, scene.id);
 };
 
 window.prOpenMomentBuilderForMoment = function(momentId) {
@@ -1516,5 +1662,5 @@ window.prOpenMomentBuilderForMoment = function(momentId) {
     return;
   }
   if (!window.PRMomentBuilderClass) return;
-  new PRMomentBuilderClass(pickerScene, {}, groupSceneId, momentId).render(true);
+  _prShowMomentBuilder(pickerScene, groupSceneId, momentId);
 };

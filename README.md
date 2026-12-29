@@ -41,12 +41,18 @@ A token only needs to belong to **one** of an object's assigned groups to percei
 
 Assign one or more perception groups to a token or tile, and only players whose characters share a matching group will see it rendered on their canvas. Everyone else's canvas behaves as if it isn't there at all, no flicker, no placeholder, no "hidden" icon for players.
 
+Players in the group still need line of sight, light or darkvision to see a tagged token, like any other token. In combat, a tagged token's row only shows in the tracker for players who can see its group, and players who see it disguised get the disguise there too.
+
 ### Lights
 <p align="center">
   <img src="assets/screenshots/PR_LightSettings.png" alt="image" width="346">
 </p>
 
 Lights work the same way, with one extra wrinkle: a restricted light's illumination is also hidden from non-matching players, not just its control icon. To everyone outside the group, the room stays exactly as dark (or as lit by other sources) as it would be without that light.
+
+### Token Lights
+
+A token's own light (a torch, a lantern, a glowing aura) hides along with the token by default. The token's Light tab has a **Same as token** box, and unchecking it gives the light its own groups. So everyone can see a monk while only players with Aura Sight see his aura, or a ghost's glow shows for one group while the ghost itself shows for another. A token's owners always see its light.
 
 ### Walls & Doors
 <p align="center">
@@ -61,11 +67,22 @@ Walls can be restricted too, and the behavior depends on the wall's existing Doo
 
 This means a hidden passage can be "secret to the party but obvious to the rogue's player," or a corridor can "exist" for one player's hallucination while being a dead-end wall for the rest of the table.
 
+### Regions
+
+Region behaviors can be limited to groups too. Each behavior's sheet gets a Perceived Reality section, and the region's Behaviors tab gets a table to set every behavior at once.
+
+- **Teleports, scripts, macros, scrolling text, effects and the rest** - only run for tokens in a checked group. With nothing checked they run for every token, as normal.
+- **Difficult terrain** - only slows tokens in its groups (v13 and up).
+- **Darkness and weather** - only change the screen of players whose tokens are in its groups.
+- **Region outline** - a region shown to players can be limited to groups as well.
+
+A token that matches two teleports runs both and ends up at one of them. A warning icon marks behaviors where that can happen.
+
 ---
 
 ## Viewer Groups: Who Can Perceive What
 
-A token sees a group's content by being in that group (its **viewer groups**), which can be set two ways. This is the opposite of the Perceived Reality section in a token's Vision tab, which sets who can see the token itself.
+A token sees a group's content by being in that group (its **viewer groups**), which can be set two ways. This is the opposite of the Perceived Reality section in a token's Vision tab, which sets who can see the token itself. A player sees what their selected token sees, and with nothing selected they see what all of their tokens on the scene see put together.
 
 ### Token HUD Button
 <p align="center">
@@ -77,6 +94,8 @@ GMs get a new eye icon on the Token HUD. Clicking it opens a small panel listing
 ### Status Effects (Active Effects)
 
 Each perception group also has a matching status effect that can be applied to a token through the normal status effect menu, or via spells, items, or active effects in your system. While the effect is active, that token can perceive everything assigned to that group, and it's removed the moment the effect ends.
+
+Players can't give their own characters a group. The group statuses aren't in their token HUD, and adding one from a macro does nothing. Spells, items and regions still grant groups to players as usual, and the GM can grant anything. If your table would rather let players toggle their own groups, turn on **Players Can Grant Groups** in the module settings.
 
 This relies on the system creating an Active Effect when the status is toggled, which is how dnd5e works. Pathfinder 2e has its own condition system and doesn't allow Active Effects besides the death overlay, so on PF2e the group icons in the status menu set the token's groups directly, same as the eye panel: click to add, right-click to remove, applied to every selected token (GM only). Those are permanent picks, remove them by hand or with Clear Perception.
 
@@ -106,7 +125,7 @@ The logic is the mirror image of the checklist above it. There, matching a group
 Each row can set:
 
 - **Appearance** - search across the world's actors and every compendium and pick one. Its artwork becomes what that group sees, and its name replaces the nameplate.
-- **Enable / disable** - a toggle that keeps the disguise configured but switches it off, so it can be dropped and restored without rebuilding it.
+- **Enabled** - uncheck it to switch the disguise off and keep it set up, so it can be dropped and brought back without rebuilding it.
 - **Hide nameplate** - suppress the nameplate entirely for that group instead of showing the disguised name. Off by default, since allies usually still expect a name on hover.
 - **Show as disposition** - override the token's border color for that group (Hostile, Neutral, Friendly, or Secret), so a disguised ally can read as hostile to the group being fooled.
 
@@ -118,7 +137,7 @@ Only the appearance changes. The actor, its stats, and anything mechanical are u
 
 ### GM Sees True Appearances
 
-A separate setting from "GM Sees All Groups". While it is on (the default), the GM always sees real appearances and ignores disguises entirely. Turn it off and selecting a token previews the canvas as that token perceives it: the selected token always shows as itself, and anything it would perceive as disguised is drawn disguised. With nothing selected, the GM sees the default disguised view.
+A separate setting from "GM Sees All Groups", and like it each GM has their own. While it is on (the default), the GM always sees real appearances and ignores disguises entirely. Turn it off and selecting a token previews the canvas as that token perceives it: the selected token always shows as itself, and anything it would perceive as disguised is drawn disguised. With nothing selected, the GM sees the default disguised view.
 
 ---
 
@@ -129,11 +148,11 @@ A separate setting from "GM Sees All Groups". While it is on (the default), the 
 
 ### GM Sees All Groups
 
-By default, GMs always see every token, tile, light, and door at full visibility regardless of perception group, exactly as if Perceived Reality wasn't installed for them. This can be turned off in the module settings.
+By default, GMs always see every token, tile, light, and door at full visibility regardless of perception group, exactly as if Perceived Reality wasn't installed for them. This can be turned off in the module settings. Each GM has their own, so one GM turning it off doesn't change what another GM sees.
 
 ### Preview Mode
 
-With "GM Sees All Groups" disabled, selecting a token on the canvas previews that token's perspective. Anything outside its perception groups isn't hidden from the GM, it's dimmed and desaturated instead, so the GM can still see, click, and manage it while getting a quick visual read on exactly what that token can and can't perceive. Deselecting the token returns the canvas to normal.
+With "GM Sees All Groups" disabled, selecting a token on the canvas previews that token's perspective. Anything outside its perception groups isn't hidden from the GM, it's dimmed and desaturated instead, so the GM can still see, click, and manage it while getting a quick visual read on exactly what that token can and can't perceive. Lights dim the same way, token lights included. Deselecting the token returns the canvas to normal.
 
 This is built for spot-checking: select the rogue's token to confirm the hidden door reads correctly, select a hallucinating PC to confirm the illusion is in place, all without affecting what players actually see.
 
@@ -148,8 +167,10 @@ One quick access window with every group on the scene, so changing who sees what
 
 - **Seen by / Sees** - switch between the groups that can see each thing and the groups each token is in. Click a group's icon on any row to add or remove it.
 - **Selected** - what you have selected on the canvas shows at the top, with an **All** row to change them together.
-- **Pick** - select tokens, tiles, lights and doors from the canvas whichever layer is active. Click picks one, Shift+click multi-selects.
-- **Scene list** - every token, tile, light and door on the scene, with search and a **Tagged** filter for things that have a group or a disguise.
+- **Pick** - select tokens, tiles, lights, doors and regions from the canvas whichever layer is active. Click picks one, Shift+click multi-selects.
+- **Scene list** - every token, tile, light, door and region on the scene, with search and a **Tagged** filter for things that have a group or a disguise.
+- **Regions** - a region's icons set a group on all of its behaviors. The list button shows each behavior and the region outline on their own rows.
+- **Token lights** - in Seen by mode, the light button next to a token's name opens a Light row with that token's light groups. Clicking a group there gives the light its own groups, and the link button switches it back to **Same as token**.
 - **Move to** - pans to the thing and pings it on your screen only. Players don't see the ping.
 - **Open config** - opens the thing's own config sheet at its Perceived Reality section. The mask on a token row opens it at Seen As.
 - **Viewing as** - previews the canvas as a party token or a group sees it. Only you see the preview, and it ends when the window closes.
@@ -170,7 +191,7 @@ A Moment's timeline has clips of eight types, each snapping to a half-second gri
 - **Sound** - plays an audio file, targetable at everyone or just one group.
 - **Effect** - an [FXMaster](https://github.com/gambit07/fxmaster) particle or filter effect (rain, snow, fog, and whatever else FXMaster provides) timed to the clip, with the option to target a single perception group instead of the whole table. Only appears if FXMaster is installed and active, see below.
 - **Perception** - grants or removes a token's membership in a perception group, scripted instead of toggled by hand.
-- **Grouping** - tags or untags a token, tile, light, or door with a perception group, changing who can see it.
+- **Grouping** - tags or untags a token, tile, light, door or token light with a perception group, changing who can see it. For token lights it can also switch between **Same as token** and the light's own groups.
 - **Atmosphere** - a persistent color grade (saturation, tint, vignette, drifting motes) applied to one group's view of the scene, via five built-in presets or full manual control.
 - **Disguise** - sets or clears a token's disguise for one perception group partway through a Moment, so a reveal can happen on a timeline instead of by hand.
 
@@ -186,7 +207,9 @@ Moments can be triggered **manually** from the builder or catalog, or set to run
 
 Two "Stop" type toolbar buttons. **Stop Moment** ends the run so nothing else plays. **Clear Effects** resets every overlay on the scene for every connected player, for when something is left showing after the builder closed mid-sequence or an atmosphere stuck around. Clearing also stops the run.
 
-Neither of these would undo what a Moment already did/ran through. A perception grant or disguise from a clip that already played stays applied. Use **Clear Perception** and **Clear Disguises** for that.
+Neither of these would undo what a Moment already did/ran through. A perception grant or disguise from a clip that already played stays applied. Use **Clear Perception** and **Clear Disguises** for that. They only take back what Moments added, so anything I set by hand stays. Clear Perception also puts token lights a Moment changed back the way they were.
+
+Anyone who turns on Foundry's Photosensitivity Mode, or reduce motion on their computer, gets gentler versions of the flashing and fast moving effects. Nobody else's view changes.
 
 ### FXMaster Integration
 
@@ -227,7 +250,7 @@ Download the latest release zip, extract it into your `Data/modules/` directory,
 | Game Systems | Built and tested with dnd5e (4.x and 5.x), but uses core Foundry APIs (flags, detection modes, status effects) so other systems should work |
 | Optional | [FXMaster](https://foundryvtt.com/packages/fxmaster) for the Moment Builder's Effect clips (requires Foundry v13+) |
 
-The perception-group configuration section is injected into the standard Token, Tile, Ambient Light, and Wall config sheets, including dnd5e's extended Token Config sheet.
+The perception-group configuration section is injected into the standard Token, Tile, Ambient Light, Wall and Region config sheets, including dnd5e's extended Token Config sheet and an actor's Prototype Token sheet.
 
 ---
 
@@ -243,10 +266,9 @@ Saved Moments are the exception. They're stored in a world setting instead of on
 
 ## Languages
 
-The module ships with translations for:
+The module is in English for now.
 
-- English
-- (More as time allows)
+The `lang` folder also has Español, Français, Português (Brasil), Русский, 日本語, 简体中文 and Հայերեն files. They're machine translated, so they stay switched off until a native speaker has checked them. If you can help with one, fix the file and send it through an issue or pull request.
 
 ---
 

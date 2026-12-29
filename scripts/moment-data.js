@@ -103,6 +103,11 @@ window.prEffort = function() {
   return _PR_EFFORT[chosen] ?? _PR_EFFORT.full;
 };
 
+window.prCalm = function() {
+  const photosensitive = game.settings.settings?.has("core.photosensitiveMode") && game.settings.get("core", "photosensitiveMode") === true;
+  return photosensitive || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+};
+
 window.prAtmoParticles = function(cfg) {
   return _prAtmoRead(cfg ?? {});
 };
@@ -288,7 +293,7 @@ function _prAtmoRead(c) {
   const legacyAngle = legacyDir === "down" ? 180 : legacyDir === "angle" ? (Number(c.moteAngle) || 0) : 0;
   const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
 
-  const style = c.style ?? (c.motes ? "motes" : "none");
+  const style = c.style ?? (c.motes && legacyCount !== 0 ? "motes" : "none");
   return {
     style,
     color: c.pColor ?? c.moteC ?? "#ffe8b0",
@@ -498,10 +503,47 @@ window.prGetMomentsForScene = function(sceneId) {
   return prGetAllMoments().filter(m => (m.sceneId ?? null) === (sceneId ?? null));
 };
 
-window.prSaveMomentsForScene = async function(sceneId, moments) {
-  const all = prGetAllMoments().filter(m => (m.sceneId ?? null) !== (sceneId ?? null));
-  for (const m of moments) m.sceneId = sceneId ?? null;
-  await prSaveAllMoments(all.concat(moments));
+window.prMergeSceneMoments = function(loaded, mine, theirs) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const was = new Map(loaded.map(m => [m.id, m]));
+  const now = new Map(mine.map(m => [m.id, m]));
+  const merged = [];
+  const seen = new Set();
+  for (const other of theirs) {
+    seen.add(other.id);
+    const edited = now.get(other.id);
+    const before = was.get(other.id);
+    if (!edited) {
+      if (!before) merged.push(other);
+      continue;
+    }
+    merged.push(before && same(edited, before) ? other : edited);
+  }
+  for (const edited of mine) {
+    if (seen.has(edited.id)) continue;
+    const before = was.get(edited.id);
+    if (before && same(edited, before)) continue;
+    merged.push(edited);
+  }
+  return merged;
+};
+
+window.prSaveMomentsForScene = async function(sceneId, moments, loaded) {
+  const group = sceneId ?? null;
+  for (const m of moments) m.sceneId = group;
+  const all = prGetAllMoments();
+  const merged = loaded ? prMergeSceneMoments(loaded, moments, all.filter(m => (m.sceneId ?? null) === group)) : moments;
+  const kept = new Map(merged.map(m => [m.id, m]));
+  const next = [];
+  for (const m of all) {
+    const ours = kept.get(m.id);
+    if (ours) {
+      next.push(ours);
+      kept.delete(m.id);
+    } else if ((m.sceneId ?? null) !== group) next.push(m);
+  }
+  await prSaveAllMoments(next.concat([...kept.values()]));
+  return merged;
 };
 
 window.prDeleteMoment = async function(momentId) {
@@ -526,7 +568,7 @@ window.prMomentDuration = function(moment) {
 
 window.prMomentMissingTargets = function(moment, scene) {
   if (!scene) return 0;
-  const collections = { token: scene.tokens, tile: scene.tiles, light: scene.lights, wall: scene.walls };
+  const collections = { token: scene.tokens, tokenLight: scene.tokens, tile: scene.tiles, light: scene.lights, wall: scene.walls };
   let count = 0;
   for (const clip of moment?.clips ?? []) {
     const cfg = clip.config ?? {};
@@ -567,7 +609,18 @@ window.prGroupsForTokenDoc = function(tokenDoc) {
   return groups;
 };
 
+window.prGroupsForTokenDocs = function(tokenDocs) {
+  const groups = new Set();
+  for (const tokenDoc of tokenDocs) for (const g of prGroupsForTokenDoc(tokenDoc)) groups.add(g);
+  return groups;
+};
+
 window.prViewAsOverride = null;
+let _prCaptureGroups = null;
+
+window.prCaptureViewActive = function() {
+  return !!_prCaptureGroups;
+};
 
 window.prPreviewedToken = function(override) {
   if (override?.mode !== "token" || !override.tokenId) return null;
@@ -577,6 +630,7 @@ window.prPreviewedToken = function(override) {
 
 function _prClientViewerContext() {
   const isGM = game.user?.isGM ?? false;
+  if (isGM && _prCaptureGroups) return { seesAll: false, tokenDoc: null, groups: new Set(_prCaptureGroups), exact: true };
   const override = isGM ? window.prViewAsOverride : null;
   const tokenDoc = prPreviewedToken(override);
   if (tokenDoc) return { seesAll: false, tokenDoc };
@@ -585,16 +639,18 @@ function _prClientViewerContext() {
 
   const gmSeeAll = isGM && (game.settings.get(PR_MODULE_ID, "gmSeeAll") ?? true);
 
-  const controlled = canvas.tokens?.controlled ?? [];
-  let viewer = controlled[0]?.document ?? null;
+  const controlled = (canvas.tokens?.controlled ?? []).map(t => t.document);
+  let viewer = controlled[0] ?? null;
   if (!viewer && !isGM) viewer = prGetDefaultPlayerToken()?.document ?? null;
 
   if (isGM && (gmSeeAll || !viewer)) return { seesAll: true, tokenDoc: null };
 
-  return { seesAll: false, tokenDoc: viewer ?? null };
+  const tokenDocs = controlled.length ? controlled : (canvas.tokens?.placeables ?? []).filter(t => t.document.isOwner).map(t => t.document);
+  return { seesAll: false, tokenDoc: viewer ?? null, tokenDocs };
 }
 
 window.prClientViewerToken = function() {
+  if (game.user?.isGM && _prCaptureGroups) return null;
   const override = game.user?.isGM ? window.prViewAsOverride : null;
   if (override?.mode === "group") return null;
   const previewed = prPreviewedToken(override);
@@ -607,8 +663,8 @@ window.prClientViewerToken = function() {
 };
 
 window.prClientPerceivedGroups = function() {
-  const { seesAll, tokenDoc, groups } = _prClientViewerContext();
-  return seesAll ? null : (groups ?? prGroupsForTokenDoc(tokenDoc));
+  const { seesAll, tokenDoc, tokenDocs, groups } = _prClientViewerContext();
+  return seesAll ? null : (groups ?? prGroupsForTokenDocs(tokenDocs ?? [tokenDoc]));
 };
 
 
@@ -616,29 +672,35 @@ window.prClientPerceivedGroupsAtTime = function(moment, atTime) {
   const context = _prClientViewerContext();
   const { seesAll, tokenDoc } = context;
   if (seesAll) return null;
-  const groups = context.groups ?? prGroupsForTokenDoc(tokenDoc);
-  if (!tokenDoc) return groups;
+  if (!tokenDoc) return context.groups ?? new Set();
 
-  const relevant = (moment?.clips ?? [])
-    .filter(c => c.type === "perception" && (c.start ?? 0) <= atTime && (c.config?.tokenIds ?? []).includes(tokenDoc.id))
-    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
-  for (const clip of relevant) {
-    const cfg = clip.config ?? {};
-    if (cfg.action === "grant") groups.add(cfg.group);
-    else groups.delete(cfg.group);
+  const merged = new Set();
+  for (const doc of context.tokenDocs ?? [tokenDoc]) {
+    const groups = prGroupsForTokenDoc(doc);
+    const relevant = (moment?.clips ?? [])
+      .filter(c => c.type === "perception" && (c.start ?? 0) <= atTime && (c.config?.tokenIds ?? []).includes(doc.id))
+      .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+    for (const clip of relevant) {
+      const cfg = clip.config ?? {};
+      if (cfg.action === "grant") groups.add(cfg.group);
+      else groups.delete(cfg.group);
+    }
+    for (const g of groups) merged.add(g);
   }
-  return groups;
+  return merged;
 };
 
 window.prPerceptionView = function() {
-  const { seesAll, tokenDoc, groups } = _prClientViewerContext();
+  const { seesAll, tokenDoc, tokenDocs, groups, exact } = _prClientViewerContext();
   const isGM = game.user?.isGM ?? false;
   return {
     isGM,
     seesAll,
     tokenDoc,
-    groups: seesAll ? null : (groups ?? prGroupsForTokenDoc(tokenDoc)),
-    preview: isGM && !seesAll && (!!tokenDoc || !!groups)
+    tokenDocs: tokenDocs ?? (tokenDoc ? [tokenDoc] : []),
+    groups: seesAll ? null : (groups ?? prGroupsForTokenDocs(tokenDocs ?? [tokenDoc])),
+    preview: isGM && !seesAll && !exact && (!!tokenDoc || !!groups),
+    exact: !!exact
   };
 };
 
@@ -662,6 +724,32 @@ window.prApplyPerceptionView = function(override) {
   prRefreshWallPerception?.();
   prRefreshTokenDisguises?.();
   Hooks.callAll("prPerceptionViewChanged", window.prViewAsOverride);
+};
+
+function _prRefreshViewNow() {
+  prRefreshTokenPerception?.();
+  prRefreshTilePerception?.();
+  prRefreshLightPerception?.();
+  prRefreshWallPerception?.();
+}
+
+function _prSettleFrames() {
+  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
+window.prRenderAsViewer = async function({ groups } = {}) {
+  if (!game.user?.isGM || !canvas?.ready) return null;
+  const outer = _prCaptureGroups;
+  const mine = [...(groups ?? [])];
+  _prCaptureGroups = mine;
+  _prRefreshViewNow();
+  await _prSettleFrames();
+  return async () => {
+    if (_prCaptureGroups === mine) _prCaptureGroups = outer;
+    _prRefreshViewNow();
+    window.prApplyAtmosphereFromScene?.();
+    await _prSettleFrames();
+  };
 };
 
 window.prTargetPoint = function(targetType, doc) {
